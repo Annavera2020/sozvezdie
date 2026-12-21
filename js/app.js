@@ -36,7 +36,7 @@ const I = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'
 };
 const svg = (k, sw = 1.6) => `<svg viewBox="0 0 24 24" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${I[k]}</svg>`;
-const brand = `<div class="brand"><svg viewBox="0 0 24 24" fill="#e3c27f"><path d="${STAR_PATH}"/></svg>СОЗВЕЗДИЕ</div>`;
+const brand = `<div class="brand"><svg viewBox="0 0 24 24"><path d="${STAR_PATH}"/></svg>СОЗВЕЗДИЕ</div>`;
 const CHECK_STAR = `<svg viewBox="0 0 24 24" fill="#1b1a2e"><path d="M12 1l2.8 8.2L23 12l-8.2 2.8L12 23l-2.8-8.2L1 12l8.2-2.8z"/></svg>`;
 
 const TABS = [['today','Сегодня'],['care','Забота'],['goals','Цели'],['diary','Дневник'],['more','Ещё']];
@@ -150,7 +150,7 @@ const liters = n => (n * goals.glass / 1000).toLocaleString('ru-RU', { maximumFr
 const glassesWord = n => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? 'стакан' : a >= 2 && a <= 4 && (b < 12 || b > 14) ? 'стакана' : 'стаканов'; };
 const getSleep = d => DB.get('sleep', 'sleep-' + d);
 const getWater = async d => { const r = await DB.get('water', 'water-' + d); return r && !r.deleted ? r.glasses : 0; };
-const DROP = (on, w = 26, h = 33) => `<svg viewBox="0 0 15 19" width="${w}" height="${h}"><path d="M7.5 1S1.5 7.6 1.5 12a6 6 0 0 0 12 0C13.5 7.6 7.5 1 7.5 1z" fill="${on ? '#e3c27f' : 'none'}" stroke="${on ? '#e3c27f' : 'rgba(166,174,205,.5)'}" stroke-width="1.2"/></svg>`;
+const DROP = (on, w = 26, h = 33) => `<svg class="dr${on ? ' on' : ''}" viewBox="0 0 15 19" width="${w}" height="${h}"><path d="M7.5 1S1.5 7.6 1.5 12a6 6 0 0 0 12 0C13.5 7.6 7.5 1 7.5 1z" stroke-width="1.2"/></svg>`;
 
 async function sleepCard() {
   const rec = await getSleep(sel);
@@ -424,7 +424,7 @@ function screenStub(tab, title, text, back) {
   chrome(true, tab);
   view.innerHTML = `<section class="narrow">
     ${back ? `<button class="back" data-href="${back}">${svg('back', 2)}Назад</button>` : `<div class="top">${brand}</div>`}
-    <div class="stub"><svg class="sparkle" viewBox="0 0 24 24" fill="#e3c27f"><path d="${STAR_PATH}"/></svg>
+    <div class="stub"><svg class="sparkle" viewBox="0 0 24 24"><path d="${STAR_PATH}"/></svg>
     <h1>${title}</h1><p class="sub">${text}</p></div></section>`;
   view.querySelectorAll('[data-href]').forEach(b => b.onclick = () => location.hash = b.dataset.href);
 }
@@ -452,6 +452,22 @@ function installHint() {
   return '<p class="hint">На компьютере: в Chrome или Edge нажмите значок установки справа в адресной строке или откройте меню браузера → «Установить Созвездие».</p>';
 }
 
+/* ---------- backgrounds ---------- */
+const BGS = [
+  ['night', 'Горы ночью', false],
+  ['sea', 'Море на рассвете', true],
+  ['dunes', 'Дюны', true],
+  ['aurora', 'Северное сияние', true],
+  ['nebula', 'Туманность', true]
+];
+function applyBg(k) {
+  const bg = BGS.find(b => b[0] === k) || BGS[0];
+  document.body.dataset.bg = bg[0];
+  document.body.classList.toggle('light', bg[2]);
+  document.querySelector('meta[name=theme-color]').content = bg[2] ? '#f4e9ec' : '#0d1430';
+  try { localStorage.setItem('sz-bg', bg[0]); } catch (e) {}   // read before first paint, see index.html
+}
+
 const opts = (list, cur, label = v => v) => list.map(v => `<option value="${v}"${v === cur ? ' selected' : ''}>${label(v)}</option>`).join('');
 
 function screenSettings() {
@@ -463,6 +479,9 @@ function screenSettings() {
       <form id="name-form" style="display:flex;gap:10px;margin-top:12px">
         <input class="field" id="name" value="${esc(name)}" maxlength="40">
         <button class="btn" type="submit">Сохранить</button></form></div>
+    <div class="card"><div class="label">Фон</div>
+      <div class="bgs">${BGS.map(([k, l]) => `<button class="${document.body.dataset.bg === k ? 'on' : ''}" data-bgk="${k}">
+        <img src="img/bg-${k}-thumb.jpg" alt="" loading="lazy">${l}</button>`).join('')}</div></div>
     <div class="card"><div class="label">Цели</div>
       <label class="row">Сон, часов<select id="g-sleep">${opts([6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10], goals.sleep, v => String(v).replace('.', ','))}</select></label>
       <label class="row">Вода, стаканов в день<select id="g-water">${opts([4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16], goals.water)}</select></label>
@@ -479,6 +498,10 @@ function screenSettings() {
     const v = view.querySelector('#name').value.trim(); if (!v) return;
     name = v; await DB.setSetting('name', v); toast('Сохранено');
   };
+  view.querySelectorAll('[data-bgk]').forEach(b => b.onclick = async () => {
+    applyBg(b.dataset.bgk); await DB.setSetting('bg', b.dataset.bgk);
+    view.querySelectorAll('[data-bgk]').forEach(x => x.classList.toggle('on', x === b));
+  });
   [['g-sleep', 'sleep'], ['g-water', 'water'], ['g-glass', 'glass'], ['g-kcal', 'kcal']].forEach(([id, k]) => {
     view.querySelector('#' + id).onchange = async e => {
       goals[k] = +e.target.value; await DB.setSetting('goals', goals); toast('Сохранено');
@@ -547,7 +570,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 }
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 
-Promise.all([DB.getSetting('name', ''), DB.getSetting('goals', null)]).then(([n, g]) => {
-  name = n; if (g) goals = Object.assign(goals, g); route();
+Promise.all([DB.getSetting('name', ''), DB.getSetting('goals', null), DB.getSetting('bg', 'night')]).then(([n, g, bg]) => {
+  name = n; if (g) goals = Object.assign(goals, g); applyBg(bg); route();
 });
 })();

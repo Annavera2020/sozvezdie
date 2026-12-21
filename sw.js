@@ -1,6 +1,6 @@
 // Созвездие — service worker: makes the app work offline.
 // Bump VERSION on every release so devices pick up the new files.
-const VERSION = 'v3';
+const VERSION = 'v4';
 const CACHE = 'sozvezdie-' + VERSION;
 const FILES = [
   './',
@@ -17,8 +17,21 @@ const FILES = [
   'fonts/Manrope-cyrillic-3.woff2',
   'fonts/Manrope-latin-ext-4.woff2',
   'fonts/Manrope-latin-5.woff2',
-  'img/bg-phone.jpg',
-  'img/bg-desktop.jpg',
+  'img/bg-night-phone.jpg',
+  'img/bg-night-desktop.jpg',
+  'img/bg-night-thumb.jpg',
+  'img/bg-sea-phone.jpg',
+  'img/bg-sea-desktop.jpg',
+  'img/bg-sea-thumb.jpg',
+  'img/bg-dunes-phone.jpg',
+  'img/bg-dunes-desktop.jpg',
+  'img/bg-dunes-thumb.jpg',
+  'img/bg-aurora-phone.jpg',
+  'img/bg-aurora-desktop.jpg',
+  'img/bg-aurora-thumb.jpg',
+  'img/bg-nebula-phone.jpg',
+  'img/bg-nebula-desktop.jpg',
+  'img/bg-nebula-thumb.jpg',
   'icons/icon-192.png',
   'icons/icon-512.png',
   'icons/maskable-512.png',
