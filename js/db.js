@@ -1,0 +1,77 @@
+// Созвездие — local storage on the device (IndexedDB).
+// Every record carries id, updatedAt and deleted, so it can later be synced to the student's Google Sheet.
+// Every change is also written to "outbox": the queue the sync step will send.
+const DB = (() => {
+  const NAME = 'sozvezdie', VER = 1;
+  let dbp;
+
+  function open() {
+    if (dbp) return dbp;
+    dbp = new Promise((resolve, reject) => {
+      const r = indexedDB.open(NAME, VER);
+      r.onupgradeneeded = () => {
+        const db = r.result;
+        const t = db.createObjectStore('tasks', { keyPath: 'id' });
+        t.createIndex('date', 'date');
+        db.createObjectStore('notes', { keyPath: 'id' });
+        db.createObjectStore('kv', { keyPath: 'k' });
+        db.createObjectStore('outbox', { keyPath: 'n', autoIncrement: true });
+      };
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+    });
+    return dbp;
+  }
+
+  function req(r) {
+    return new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  }
+  function done(tx) {
+    return new Promise((res, rej) => { tx.oncomplete = () => res(); tx.onerror = tx.onabort = () => rej(tx.error); });
+  }
+
+  const uid = () => (crypto.randomUUID ? crypto.randomUUID()
+    : Date.now().toString(36) + Math.random().toString(36).slice(2));
+
+  async function put(store, rec) {
+    const db = await open();
+    rec.updatedAt = Date.now();
+    if (!rec.id) rec.id = uid();
+    if (rec.deleted === undefined) rec.deleted = false;
+    const tx = db.transaction([store, 'outbox'], 'readwrite');
+    tx.objectStore(store).put(rec);
+    tx.objectStore('outbox').add({ store, id: rec.id, at: rec.updatedAt });
+    await done(tx);
+    return rec;
+  }
+
+  async function get(store, id) {
+    const db = await open();
+    return req(db.transaction(store).objectStore(store).get(id));
+  }
+
+  async function byIndex(store, index, value) {
+    const db = await open();
+    const all = await req(db.transaction(store).objectStore(store).index(index).getAll(value));
+    return all.filter(r => !r.deleted);
+  }
+
+  async function remove(store, id) {
+    const rec = await get(store, id);
+    if (rec) { rec.deleted = true; await put(store, rec); }
+  }
+
+  async function getSetting(k, def) {
+    const db = await open();
+    const r = await req(db.transaction('kv').objectStore('kv').get(k));
+    return r ? r.v : def;
+  }
+  async function setSetting(k, v) {
+    const db = await open();
+    const tx = db.transaction('kv', 'readwrite');
+    tx.objectStore('kv').put({ k, v });
+    await done(tx);
+  }
+
+  return { put, get, byIndex, remove, getSetting, setSetting, uid };
+})();
