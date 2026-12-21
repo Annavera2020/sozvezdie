@@ -31,7 +31,9 @@ const I = {
   back: '<path d="M15 18l-6-6 6-6"/>',
   left: '<path d="M15 18l-6-6 6-6"/>',
   right: '<path d="M9 18l6-6-6-6"/>',
-  x: '<path d="M6 6l12 12M18 6L6 18"/>'
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'
 };
 const svg = (k, sw = 1.6) => `<svg viewBox="0 0 24 24" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${I[k]}</svg>`;
 const brand = `<div class="brand"><svg viewBox="0 0 24 24" fill="#e3c27f"><path d="${STAR_PATH}"/></svg>СОЗВЕЗДИЕ</div>`;
@@ -133,12 +135,114 @@ function bindDayCard(rerender) {
   card.querySelectorAll('[data-href]').forEach(b => b.onclick = () => location.hash = b.dataset.href);
 }
 
+/* ---------- care: sleep & water ---------- */
+let goals = { sleep: 8, water: 8, glass: 250 };   // hours, glasses, ml per glass
+const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+function sleepMins(rec) {
+  if (!rec || rec.deleted || !rec.bed || !rec.wake) return null;
+  let d = toMin(rec.wake) - toMin(rec.bed);
+  if (d <= 0) d += 1440;
+  return d;
+}
+const fmtDur = m => Math.floor(m / 60) + ':' + pad(m % 60);
+const fmtGap = m => (m >= 60 ? Math.floor(m / 60) + ' ч ' : '') + (m % 60 ? (m % 60) + ' мин' : '').trim();
+const liters = n => (n * goals.glass / 1000).toLocaleString('ru-RU', { maximumFractionDigits: 2 }) + ' л';
+const glassesWord = n => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? 'стакан' : a >= 2 && a <= 4 && (b < 12 || b > 14) ? 'стакана' : 'стаканов'; };
+const getSleep = d => DB.get('sleep', 'sleep-' + d);
+const getWater = async d => { const r = await DB.get('water', 'water-' + d); return r && !r.deleted ? r.glasses : 0; };
+const DROP = (on, w = 26, h = 33) => `<svg viewBox="0 0 15 19" width="${w}" height="${h}"><path d="M7.5 1S1.5 7.6 1.5 12a6 6 0 0 0 12 0C13.5 7.6 7.5 1 7.5 1z" fill="${on ? '#e3c27f' : 'none'}" stroke="${on ? '#e3c27f' : 'rgba(166,174,205,.5)'}" stroke-width="1.2"/></svg>`;
+
+async function sleepCard() {
+  const rec = await getSleep(sel);
+  const m = sleepMins(rec), goal = goals.sleep * 60;
+  const pct = m == null ? 0 : Math.min(100, Math.round(m / goal * 100));
+  const d = parse(sel);
+  let status = 'Отметьте, во сколько легли и встали';
+  if (m != null) status = m >= goal ? 'Цель выполнена ✦' : 'До цели не хватило ' + fmtGap(goal - m);
+  return `<div class="card" id="sleep-card">
+    <div class="card-h"><h2>Сон</h2><span class="date">Цель ${String(goals.sleep).replace('.', ',')} ч</span></div>
+    <p class="hint" style="margin-top:2px">Ночь на ${human(d)}</p>
+    <div class="sleep-big">${m == null ? '—' : fmtDur(m)}</div>
+    <div class="night"><span class="ico">${svg('moon')}</span>
+      <div class="track"><i style="width:${pct}%"></i>${m == null ? '' : `<b style="left:${pct}%"></b>`}</div>
+      <span class="ico sun">${svg('sun')}</span></div>
+    <div class="times">
+      <label>Отбой<input type="time" id="bed" value="${rec && !rec.deleted ? rec.bed || '' : ''}"></label>
+      <label>Подъём<input type="time" id="wake" value="${rec && !rec.deleted ? rec.wake || '' : ''}"></label>
+    </div>
+    <p class="hint">${status}</p>
+  </div>`;
+}
+function bindSleep(rerender) {
+  const bed = view.querySelector('#bed'), wake = view.querySelector('#wake');
+  const save = async () => {
+    await DB.put('sleep', { id: 'sleep-' + sel, date: sel, bed: bed.value, wake: wake.value });
+    rerender();
+  };
+  bed.onchange = save; wake.onchange = save;
+}
+
+async function waterCard() {
+  const n = await getWater(sel);
+  const total = Math.max(goals.water, n);
+  let drops = '';
+  for (let i = 0; i < total; i++) drops += `<button class="drop" data-drop="${i}" aria-label="${i + 1} ${glassesWord(i + 1)}">${DROP(i < n)}</button>`;
+  return `<div class="card" id="water-card">
+    <div class="card-h"><h2>Вода</h2><span class="date">${liters(n)}</span></div>
+    <div class="drops-row">${drops}</div>
+    <div class="water-ctl">
+      <button class="round" data-water="-1" aria-label="Минус стакан">−</button>
+      <span>${n} из ${goals.water} ${glassesWord(goals.water)}</span>
+      <button class="round plus" data-water="1" aria-label="Плюс стакан">+</button>
+    </div>
+    <p class="hint" style="text-align:center">${n >= goals.water ? 'Цель на сегодня выполнена ✦' : 'Один стакан — ' + goals.glass + ' мл'}</p>
+  </div>`;
+}
+function bindWater(rerender) {
+  const set = async v => {
+    v = Math.max(0, Math.min(30, v));
+    await DB.put('water', { id: 'water-' + sel, date: sel, glasses: v });
+    rerender();
+  };
+  view.querySelectorAll('[data-drop]').forEach(b => b.onclick = async () => {
+    const n = await getWater(sel), i = +b.dataset.drop;
+    set(i + 1 === n ? i : i + 1);           // tap the last full drop to empty it
+  });
+  view.querySelectorAll('[data-water]').forEach(b => b.onclick = async () => set(await getWater(sel) + +b.dataset.water));
+}
+
+async function screenCare() {
+  chrome(true, 'care');
+  const d = parse(sel);
+  view.innerHTML = `<section class="narrow">
+    <div class="top">${brand}</div>
+    <h1>Забота</h1><p class="sub">${DOW[d.getDay()].toLowerCase()}, ${human(d)}</p>
+    ${await weekBlock()}
+    ${await sleepCard()}
+    ${await waterCard()}
+    <div class="card"><div class="card-h"><h2>Питание</h2></div><p class="hint">Появится совсем скоро.</p></div>
+  </section>`;
+  bindWeek(screenCare); bindSleep(screenCare); bindWater(screenCare);
+}
+
 /* ---------- screens ---------- */
 async function screenHome() {
   chrome(true, 'today');
   const h = new Date().getHours();
   const g = h < 5 ? 'Доброй ночи' : h < 12 ? 'Доброе утро' : h < 18 ? 'Добрый день' : 'Добрый вечер';
   const t = new Date();
+  const sm = sleepMins(await getSleep(sel)), sr = await getSleep(sel);
+  const wn = await getWater(sel);
+  let miniDrops = '';
+  for (let i = 0; i < Math.min(goals.water, 10); i++) miniDrops += DROP(i < wn, 14, 18);
+  const sleepMini = sm == null
+    ? '<div class="big">—</div><div class="small">Отметить сон</div>'
+    : `<div class="big">${fmtDur(sm)}</div>
+       <div class="mini-night"><i style="width:${Math.min(100, Math.round(sm / (goals.sleep * 60) * 100))}%"></i></div>
+       <div class="small">${sr.bed}–${sr.wake} · цель ${String(goals.sleep).replace('.', ',')} ч</div>`;
+  const waterMini = `<div class="big">${wn ? liters(wn) : '—'}</div>
+       <div class="mini-drops">${miniDrops}</div>
+       <div class="small">${wn} из ${goals.water} ${glassesWord(goals.water)}</div>`;
   view.innerHTML = `<section class="home">
     <div class="top">${brand}<button class="icon-btn" data-href="#/settings" title="Настройки">${svg('settings')}</button></div>
     <h1>${g},<br><em>${esc(name)}</em></h1>
@@ -147,8 +251,8 @@ async function screenHome() {
     <div class="home-grid">
       ${await dayCard(false)}
       <div class="minis">
-        <button class="card mini" data-href="#/care"><h3>Сон</h3><div class="big">—</div><div class="small">Скоро</div></button>
-        <button class="card mini" data-href="#/care"><h3>Вода</h3><div class="big">—</div><div class="small">Скоро</div></button>
+        <button class="card mini" data-href="#/care"><h3>Сон</h3>${sleepMini}</button>
+        <button class="card mini" data-href="#/care"><h3>Вода</h3>${waterMini}</button>
         <button class="card mini" data-href="#/care"><h3>Питание</h3><div class="big">—</div><div class="small">Скоро</div></button>
         <button class="card mini" data-href="#/balance"><h3>Баланс</h3><div class="big">—</div><div class="small">Скоро</div></button>
       </div>
@@ -210,6 +314,8 @@ function installHint() {
   return '<p class="hint">На компьютере: в Chrome или Edge нажмите значок установки справа в адресной строке или откройте меню браузера → «Установить Созвездие».</p>';
 }
 
+const opts = (list, cur, label = v => v) => list.map(v => `<option value="${v}"${v === cur ? ' selected' : ''}>${label(v)}</option>`).join('');
+
 function screenSettings() {
   chrome(true, 'more');
   view.innerHTML = `<section class="narrow">
@@ -219,6 +325,11 @@ function screenSettings() {
       <form id="name-form" style="display:flex;gap:10px;margin-top:12px">
         <input class="field" id="name" value="${esc(name)}" maxlength="40">
         <button class="btn" type="submit">Сохранить</button></form></div>
+    <div class="card"><div class="label">Цели</div>
+      <label class="row">Сон, часов<select id="g-sleep">${opts([6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10], goals.sleep, v => String(v).replace('.', ','))}</select></label>
+      <label class="row">Вода, стаканов в день<select id="g-water">${opts([4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16], goals.water)}</select></label>
+      <label class="row">Объём стакана<select id="g-glass">${opts([150, 200, 250, 300, 330, 400, 500], goals.glass, v => v + ' мл')}</select></label>
+    </div>
     <div class="card"><div class="label">Установка</div>${installHint()}</div>
     <div class="card"><div class="label">Где хранятся записи</div>
       <p class="hint">Пока только на этом устройстве. Подключение своей Google Таблицы появится в одном из следующих обновлений.</p></div>
@@ -229,6 +340,11 @@ function screenSettings() {
     const v = view.querySelector('#name').value.trim(); if (!v) return;
     name = v; await DB.setSetting('name', v); toast('Сохранено');
   };
+  [['g-sleep', 'sleep'], ['g-water', 'water'], ['g-glass', 'glass']].forEach(([id, k]) => {
+    view.querySelector('#' + id).onchange = async e => {
+      goals[k] = +e.target.value; await DB.setSetting('goals', goals); toast('Сохранено');
+    };
+  });
   const ib = view.querySelector('#install');
   if (ib) ib.onclick = async () => { installEvt.prompt(); await installEvt.userChoice; installEvt = null; screenSettings(); };
 }
@@ -261,7 +377,7 @@ async function route() {
   switch (r) {
     case 'today': return screenHome();
     case 'day': return screenDay();
-    case 'care': return screenStub('care', 'Забота', 'Сон, вода и питание появятся здесь совсем скоро.');
+    case 'care': return screenCare();
     case 'goals': return screenStub('goals', 'Большие дела', 'Цели с картинкой и шагами появятся здесь совсем скоро.');
     case 'diary': return screenStub('diary', 'Дневник', 'Заметки с фото появятся здесь совсем скоро.');
     case 'more': return screenMore();
@@ -292,5 +408,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 }
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 
-DB.getSetting('name', '').then(n => { name = n; route(); });
+Promise.all([DB.getSetting('name', ''), DB.getSetting('goals', null)]).then(([n, g]) => {
+  name = n; if (g) goals = Object.assign(goals, g); route();
+});
 })();

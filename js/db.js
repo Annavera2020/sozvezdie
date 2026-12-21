@@ -2,22 +2,33 @@
 // Every record carries id, updatedAt and deleted, so it can later be synced to the student's Google Sheet.
 // Every change is also written to "outbox": the queue the sync step will send.
 const DB = (() => {
-  const NAME = 'sozvezdie', VER = 1;
+  const NAME = 'sozvezdie', VER = 2;
   let dbp;
 
   function open() {
     if (dbp) return dbp;
     dbp = new Promise((resolve, reject) => {
       const r = indexedDB.open(NAME, VER);
-      r.onupgradeneeded = () => {
-        const db = r.result;
-        const t = db.createObjectStore('tasks', { keyPath: 'id' });
-        t.createIndex('date', 'date');
-        db.createObjectStore('notes', { keyPath: 'id' });
-        db.createObjectStore('kv', { keyPath: 'k' });
-        db.createObjectStore('outbox', { keyPath: 'n', autoIncrement: true });
+      r.onupgradeneeded = e => {
+        const db = r.result, old = e.oldVersion;
+        if (old < 1) {
+          const t = db.createObjectStore('tasks', { keyPath: 'id' });
+          t.createIndex('date', 'date');
+          db.createObjectStore('notes', { keyPath: 'id' });
+          db.createObjectStore('kv', { keyPath: 'k' });
+          db.createObjectStore('outbox', { keyPath: 'n', autoIncrement: true });
+        }
+        if (old < 2) {
+          // one record per day: id = 'sleep-YYYY-MM-DD' / 'water-YYYY-MM-DD'
+          db.createObjectStore('sleep', { keyPath: 'id' });
+          db.createObjectStore('water', { keyPath: 'id' });
+        }
       };
-      r.onsuccess = () => resolve(r.result);
+      r.onsuccess = () => {
+        // an updated app opened in another tab: let it upgrade, then reload this one
+        r.result.onversionchange = () => { r.result.close(); location.reload(); };
+        resolve(r.result);
+      };
       r.onerror = () => reject(r.error);
     });
     return dbp;
