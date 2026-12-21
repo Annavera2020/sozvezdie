@@ -136,7 +136,7 @@ function bindDayCard(rerender) {
 }
 
 /* ---------- care: sleep & water ---------- */
-let goals = { sleep: 8, water: 8, glass: 250 };   // hours, glasses, ml per glass
+let goals = { sleep: 8, water: 8, glass: 250, kcal: 2000 };   // hours, glasses, ml per glass, kcal a day
 const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
 function sleepMins(rec) {
   if (!rec || rec.deleted || !rec.bed || !rec.wake) return null;
@@ -211,18 +211,152 @@ function bindWater(rerender) {
   view.querySelectorAll('[data-water]').forEach(b => b.onclick = async () => set(await getWater(sel) + +b.dataset.water));
 }
 
+/* ---------- care: nutrition ---------- */
+const MEALS = [['breakfast', 'Завтрак'], ['lunch', 'Обед'], ['dinner', 'Ужин'], ['snack', 'Перекус']];
+const num = n => Math.round(n).toLocaleString('ru-RU');
+const norm = s => s.toLowerCase().replace(/ё/g, 'е');
+const dayMeals = async d => (await DB.byIndex('meals', 'date', d)).sort((a, b) => a.createdAt - b.createdAt);
+const sumKcal = list => list.reduce((s, x) => s + (x.kcal || 0), 0);
+
+async function foodCard() {
+  const list = await dayMeals(sel);
+  const total = sumKcal(list), pct = Math.min(100, Math.round(total / goals.kcal * 100));
+  const rows = MEALS.map(([k, label]) => {
+    const items = list.filter(x => x.meal === k);
+    return `<div class="meal">
+      <div class="meal-h"><b>${label}</b><span>${items.length ? num(sumKcal(items)) + ' ккал' : ''}</span>
+        <button class="meal-add" data-add="${k}" aria-label="Добавить в ${label.toLowerCase()}">+</button></div>
+      ${items.map(x => `<div class="food"><span class="fn">${esc(x.name)}<small>${num(x.grams)} г</small></span>
+        <span class="fk">${x.approx ? '≈ ' : ''}${num(x.kcal)}</span>
+        <button class="del" data-food-del="${x.id}" aria-label="Удалить">${svg('x', 2)}</button></div>`).join('')}
+    </div>`;
+  }).join('');
+  return `<div class="card" id="food-card">
+    <div class="card-h"><h2>Питание</h2><span class="date">Цель ${num(goals.kcal)} ккал</span></div>
+    <div class="kcal-big">${num(total)} <small>ккал</small></div>
+    <div class="bar"><i style="width:${pct}%"></i></div>
+    <p class="hint" style="text-align:center">${total > goals.kcal ? 'Больше цели на ' + num(total - goals.kcal) + ' ккал' : 'Осталось ' + num(goals.kcal - total) + ' ккал'}</p>
+    <div class="meals">${rows}</div>
+  </div>`;
+}
+function bindFood(rerender) {
+  view.querySelectorAll('[data-add]').forEach(b => b.onclick = () => openFoodSheet(b.dataset.add, rerender));
+  view.querySelectorAll('[data-food-del]').forEach(b => b.onclick = async () => {
+    await DB.remove('meals', b.dataset.foodDel); rerender(); toast('Удалено');
+  });
+}
+
+/* bottom sheet: search the reference, pick, enter grams */
+async function openFoodSheet(meal, done) {
+  const mealLabel = MEALS.find(m => m[0] === meal)[1];
+  const mine = (await DB.all('myfoods')).map(f => ({ n: f.n, k: f.k, c: 'Мои продукты', my: f.id }));
+  const sheet = document.createElement('div');
+  sheet.className = 'sheet';
+  document.body.appendChild(sheet);
+  document.body.classList.add('locked');
+  const close = () => { sheet.remove(); document.body.classList.remove('locked'); };
+  sheet.onclick = e => { if (e.target === sheet) close(); };
+
+  function searchView(q = '') {
+    sheet.innerHTML = `<div class="sheet-box">
+      <div class="sheet-h"><h2>${mealLabel}</h2><button class="icon-btn" data-close aria-label="Закрыть">${svg('x', 2)}</button></div>
+      <input class="field" id="fq" placeholder="Найти: гречка, яблоко, борщ…" value="${esc(q)}" autocomplete="off" enterkeyhint="search">
+      <div class="results" id="results"></div>
+      <button class="btn-ghost wide" data-own>+ Своё блюдо или продукт</button>
+      <p class="hint" style="margin-top:12px">Калорийность продуктов — по базе USDA FoodData Central. У готовых блюд «≈»: значение среднее, рецепты бывают разные.</p>
+    </div>`;
+    const inp = sheet.querySelector('#fq');
+    inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
+    inp.oninput = () => results(inp.value);   // only the list changes, so the keyboard stays open
+    sheet.querySelector('[data-close]').onclick = close;
+    sheet.querySelector('[data-own]').onclick = () => ownView(inp.value);
+    results(q);
+  }
+  function results(q) {
+    const nq = norm(q.trim());
+    let found;
+    if (!nq) found = mine;
+    else {
+      const starts = [], has = [];
+      [...mine, ...FOODS].forEach(f => { const n = norm(f.n); if (n.startsWith(nq) || n.includes(' ' + nq)) starts.push(f); else if (n.includes(nq)) has.push(f); });
+      found = [...starts, ...has].slice(0, 40);
+    }
+    const box = sheet.querySelector('#results');
+    box.innerHTML = found.map((f, i) => `<button class="res" data-i="${i}">
+        <span>${esc(f.n)}<small>${esc(f.c)}</small></span><b>${f.a ? '≈ ' : ''}${f.k}<small> ккал/100 г</small></b></button>`).join('')
+      || (nq ? '<p class="hint" style="text-align:center;padding:14px 0">Ничего не нашлось — добавьте своё ниже</p>'
+             : `<p class="hint" style="padding:10px 2px">Начните вводить название. В справочнике ${FOODS.length} продуктов и блюд.</p>`);
+    box.querySelectorAll('[data-i]').forEach(b => b.onclick = () => gramsView(found[+b.dataset.i], q));
+  }
+
+  function gramsView(f, q) {
+    sheet.innerHTML = `<div class="sheet-box">
+      <div class="sheet-h"><button class="back" data-back>${svg('back', 2)}Назад</button><button class="icon-btn" data-close aria-label="Закрыть">${svg('x', 2)}</button></div>
+      <h2 class="sheet-title">${esc(f.n)}</h2>
+      <p class="hint">${f.a ? '≈ ' : ''}${f.k} ккал на 100 г${f.my ? ' · мой продукт' : ''}</p>
+      <label class="lbl">Сколько граммов?<input class="field" id="g" type="number" inputmode="decimal" min="1" max="5000" value="100"></label>
+      <div class="chips">${[50, 100, 150, 200, 250, 300].map(g => `<button class="chip" data-g="${g}">${g} г</button>`).join('')}</div>
+      <div class="kcal-live" id="live"></div>
+      <button class="btn wide" id="ok">Добавить в «${mealLabel.toLowerCase()}»</button>
+      ${f.my ? '<button class="link-del" id="forget">Убрать из «Моих продуктов»</button>' : ''}
+    </div>`;
+    const g = sheet.querySelector('#g'), live = sheet.querySelector('#live');
+    const calc = () => { const v = parseFloat(String(g.value).replace(',', '.')) || 0; live.textContent = (f.a ? '≈ ' : '') + num(v * f.k / 100) + ' ккал'; return v; };
+    calc(); g.oninput = calc; g.select();
+    sheet.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { g.value = b.dataset.g; calc(); });
+    sheet.querySelector('[data-back]').onclick = () => searchView(q);
+    sheet.querySelector('[data-close]').onclick = close;
+    sheet.querySelector('#ok').onclick = async () => {
+      const v = calc(); if (!(v > 0)) { g.focus(); return; }
+      await DB.put('meals', { date: sel, meal, name: f.n, grams: v, kcal100: f.k, kcal: Math.round(v * f.k / 100), approx: !!f.a, createdAt: Date.now() });
+      close(); done(); toast('Добавлено');
+    };
+    const fg = sheet.querySelector('#forget');
+    if (fg) fg.onclick = async () => { await DB.remove('myfoods', f.my); close(); toast('Убрано из «Моих продуктов»'); };
+  }
+
+  function ownView(q) {
+    sheet.innerHTML = `<div class="sheet-box">
+      <div class="sheet-h"><button class="back" data-back>${svg('back', 2)}Назад</button><button class="icon-btn" data-close aria-label="Закрыть">${svg('x', 2)}</button></div>
+      <h2 class="sheet-title">Своё блюдо</h2>
+      <label class="lbl">Название<input class="field" id="on" maxlength="60" value="${esc(q.trim())}" placeholder="Например, сырники"></label>
+      <label class="lbl">Калорий на 100 г<input class="field" id="ok100" type="number" inputmode="decimal" min="0" max="1000" placeholder="Смотрите на упаковке"></label>
+      <label class="lbl">Сколько граммов съели<input class="field" id="og" type="number" inputmode="decimal" min="1" max="5000" value="100"></label>
+      <label class="check"><input type="checkbox" id="save" checked> Сохранить в «Мои продукты»</label>
+      <button class="btn wide" id="ok">Добавить в «${mealLabel.toLowerCase()}»</button>
+    </div>`;
+    sheet.querySelector('[data-back]').onclick = () => searchView(q);
+    sheet.querySelector('[data-close]').onclick = close;
+    const n = sheet.querySelector('#on'); n.focus();
+    sheet.querySelector('#ok').onclick = async () => {
+      const name = n.value.trim();
+      const k = parseFloat(sheet.querySelector('#ok100').value.replace(',', '.'));
+      const g = parseFloat(sheet.querySelector('#og').value.replace(',', '.'));
+      if (!name) return n.focus();
+      if (!(k >= 0)) return sheet.querySelector('#ok100').focus();
+      if (!(g > 0)) return sheet.querySelector('#og').focus();
+      if (sheet.querySelector('#save').checked && !mine.some(m => norm(m.n) === norm(name))) await DB.put('myfoods', { n: name, k: Math.round(k) });
+      await DB.put('meals', { date: sel, meal, name, grams: g, kcal100: Math.round(k), kcal: Math.round(g * k / 100), approx: false, createdAt: Date.now() });
+      close(); done(); toast('Добавлено');
+    };
+  }
+
+  searchView();
+}
+
 async function screenCare() {
   chrome(true, 'care');
-  const d = parse(sel);
+  const d = parse(sel), y = window.scrollY;
   view.innerHTML = `<section class="narrow">
     <div class="top">${brand}</div>
     <h1>Забота</h1><p class="sub">${DOW[d.getDay()].toLowerCase()}, ${human(d)}</p>
     ${await weekBlock()}
     ${await sleepCard()}
     ${await waterCard()}
-    <div class="card"><div class="card-h"><h2>Питание</h2></div><p class="hint">Появится совсем скоро.</p></div>
+    ${await foodCard()}
   </section>`;
-  bindWeek(screenCare); bindSleep(screenCare); bindWater(screenCare);
+  bindWeek(screenCare); bindSleep(screenCare); bindWater(screenCare); bindFood(screenCare);
+  window.scrollTo(0, y);   // stay in place after a change
 }
 
 /* ---------- screens ---------- */
@@ -243,6 +377,10 @@ async function screenHome() {
   const waterMini = `<div class="big">${wn ? liters(wn) : '—'}</div>
        <div class="mini-drops">${miniDrops}</div>
        <div class="small">${wn} из ${goals.water} ${glassesWord(goals.water)}</div>`;
+  const kc = sumKcal(await dayMeals(sel));
+  const foodMini = `<div class="big">${kc ? num(kc) : '—'}</div>
+       <div class="bar" style="margin:12px 0 0"><i style="width:${Math.min(100, Math.round(kc / goals.kcal * 100))}%"></i></div>
+       <div class="small">из ${num(goals.kcal)} ккал</div>`;
   view.innerHTML = `<section class="home">
     <div class="top">${brand}<button class="icon-btn" data-href="#/settings" title="Настройки">${svg('settings')}</button></div>
     <h1>${g},<br><em>${esc(name)}</em></h1>
@@ -253,7 +391,7 @@ async function screenHome() {
       <div class="minis">
         <button class="card mini" data-href="#/care"><h3>Сон</h3>${sleepMini}</button>
         <button class="card mini" data-href="#/care"><h3>Вода</h3>${waterMini}</button>
-        <button class="card mini" data-href="#/care"><h3>Питание</h3><div class="big">—</div><div class="small">Скоро</div></button>
+        <button class="card mini" data-href="#/care"><h3>Питание</h3>${foodMini}</button>
         <button class="card mini" data-href="#/balance"><h3>Баланс</h3><div class="big">—</div><div class="small">Скоро</div></button>
       </div>
     </div></section>`;
@@ -329,6 +467,7 @@ function screenSettings() {
       <label class="row">Сон, часов<select id="g-sleep">${opts([6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10], goals.sleep, v => String(v).replace('.', ','))}</select></label>
       <label class="row">Вода, стаканов в день<select id="g-water">${opts([4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16], goals.water)}</select></label>
       <label class="row">Объём стакана<select id="g-glass">${opts([150, 200, 250, 300, 330, 400, 500], goals.glass, v => v + ' мл')}</select></label>
+      <label class="row">Калорий в день<select id="g-kcal">${opts([1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 2000, 2100, 2200, 2300, 2400, 2500, 2700, 3000, 3500], goals.kcal, v => num(v))}</select></label>
     </div>
     <div class="card"><div class="label">Установка</div>${installHint()}</div>
     <div class="card"><div class="label">Где хранятся записи</div>
@@ -340,7 +479,7 @@ function screenSettings() {
     const v = view.querySelector('#name').value.trim(); if (!v) return;
     name = v; await DB.setSetting('name', v); toast('Сохранено');
   };
-  [['g-sleep', 'sleep'], ['g-water', 'water'], ['g-glass', 'glass']].forEach(([id, k]) => {
+  [['g-sleep', 'sleep'], ['g-water', 'water'], ['g-glass', 'glass'], ['g-kcal', 'kcal']].forEach(([id, k]) => {
     view.querySelector('#' + id).onchange = async e => {
       goals[k] = +e.target.value; await DB.setSetting('goals', goals); toast('Сохранено');
     };

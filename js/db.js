@@ -2,7 +2,7 @@
 // Every record carries id, updatedAt and deleted, so it can later be synced to the student's Google Sheet.
 // Every change is also written to "outbox": the queue the sync step will send.
 const DB = (() => {
-  const NAME = 'sozvezdie', VER = 2;
+  const NAME = 'sozvezdie', VER = 3;
   let dbp;
 
   function open() {
@@ -22,6 +22,11 @@ const DB = (() => {
           // one record per day: id = 'sleep-YYYY-MM-DD' / 'water-YYYY-MM-DD'
           db.createObjectStore('sleep', { keyPath: 'id' });
           db.createObjectStore('water', { keyPath: 'id' });
+        }
+        if (old < 3) {
+          const m = db.createObjectStore('meals', { keyPath: 'id' });   // one record per eaten item
+          m.createIndex('date', 'date');
+          db.createObjectStore('myfoods', { keyPath: 'id' });           // student's own products
         }
       };
       r.onsuccess = () => {
@@ -67,6 +72,12 @@ const DB = (() => {
     return all.filter(r => !r.deleted);
   }
 
+  async function all(store) {
+    const db = await open();
+    const list = await req(db.transaction(store).objectStore(store).getAll());
+    return list.filter(r => !r.deleted);
+  }
+
   async function remove(store, id) {
     const rec = await get(store, id);
     if (rec) { rec.deleted = true; await put(store, rec); }
@@ -84,5 +95,5 @@ const DB = (() => {
     await done(tx);
   }
 
-  return { put, get, byIndex, remove, getSetting, setSetting, uid };
+  return { put, get, byIndex, all, remove, getSetting, setSetting, uid };
 })();
