@@ -452,6 +452,191 @@ function installHint() {
   return '<p class="hint">На компьютере: в Chrome или Edge нажмите значок установки справа в адресной строке или откройте меню браузера → «Установить Созвездие».</p>';
 }
 
+/* ---------- big goals ---------- */
+const imgUrls = {};   // image id -> object URL, so pictures are not re-decoded on every render
+async function imgUrl(id) {
+  if (imgUrls[id]) return imgUrls[id];
+  const r = await DB.get('images', id);
+  if (!r || r.deleted || !r.blob) return null;
+  return (imgUrls[id] = URL.createObjectURL(r.blob));
+}
+async function saveImage(id, file) {
+  // shrink to max 1200 px on the long side, JPEG ~80%: a phone photo of 4 MB becomes ~150 KB
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, 1200 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.8));
+  await DB.put('images', { id, blob, type: 'image/jpeg' });
+  if (imgUrls[id]) { URL.revokeObjectURL(imgUrls[id]); delete imgUrls[id]; }
+}
+const COVER_STUB = `<div class="cover-stub"><svg viewBox="0 0 200 110" fill="none">
+  <path d="M30 80 L62 52 L100 60 L128 30 L168 42" stroke="currentColor" stroke-width="1.2" opacity=".7"/>
+  <path d="M100 60 L118 88" stroke="currentColor" stroke-width="1.2" opacity=".7"/>
+  ${[[30, 80], [62, 52], [100, 60], [128, 30], [168, 42], [118, 88]].map(([x, y], i) => `<circle cx="${x}" cy="${y}" r="${i === 3 ? 3.5 : 2.5}" fill="currentColor"/>`).join('')}
+</svg></div>`;
+async function coverHtml(g) {
+  const u = await imgUrl('goal-' + g.id);
+  return u ? `<img class="cover" src="${u}" alt="">` : COVER_STUB;
+}
+const goalSteps = async id => (await DB.byIndex('steps', 'goalId', id)).sort((a, b) => (a.order - b.order) || (a.createdAt - b.createdAt));
+const allGoals = async () => (await DB.all('goals')).sort((a, b) => a.createdAt - b.createdAt);
+const goalsWord = n => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? 'цель' : a >= 2 && a <= 4 && (b < 12 || b > 14) ? 'цели' : 'целей'; };
+
+async function goalCard(g) {
+  const st = await goalSteps(g.id);
+  const done = st.filter(s => s.done).length, n = st.length, pct = n ? Math.round(done / n * 100) : 0;
+  return `<button class="card goal${g.done ? ' achieved' : ''}" data-goal="${g.id}">
+    <div class="cover-box">${await coverHtml(g)}${g.done ? '<span class="badge">Сбылось ✦</span>' : ''}</div>
+    <h2>${esc(g.title)}</h2>
+    ${g.done ? `<p class="hint">${human(new Date(g.doneAt))} ${new Date(g.doneAt).getFullYear()}</p>`
+      : `<div class="meta"><span>${n ? 'Готово ' + done + ' из ' + n : 'Добавьте шаги'}</span><b>${pct}%</b></div>
+         <div class="bar"><i style="width:${pct}%"></i></div>`}
+  </button>`;
+}
+
+async function screenGoals() {
+  chrome(true, 'goals');
+  const list = await allGoals();
+  const active = list.filter(g => !g.done), achieved = list.filter(g => g.done);
+  let html = '';
+  for (const g of active) html += await goalCard(g);
+  let doneHtml = '';
+  for (const g of achieved.slice().reverse()) doneHtml += await goalCard(g);
+  view.innerHTML = `<section class="narrow">
+    <div class="top">${brand}</div>
+    <h1>Большие дела</h1>
+    <p class="sub">${active.length ? active.length + ' ' + goalsWord(active.length) + ' в пути' : 'Мечты, разбитые на шаги'}${achieved.length ? ' · сбылось: ' + achieved.length : ''}</p>
+    <button class="btn wide" id="new-goal" style="margin:20px 0 16px">+ Новая цель</button>
+    ${html ? `<div class="goals">${html}</div>` : `<div class="card"><p class="hint" style="text-align:center;margin:0">Здесь будут ваши большие цели: поездка, ремонт, новый навык. Разбейте мечту на шаги — и отмечайте звёздами.</p></div>`}
+    ${doneHtml ? `<h3 class="section-t">Сбывшиеся ✦</h3><div class="goals small">${doneHtml}</div>` : ''}
+  </section>`;
+  view.querySelector('#new-goal').onclick = () => openGoalSheet(null);
+  view.querySelectorAll('[data-goal]').forEach(b => b.onclick = () => location.hash = '#/goal/' + b.dataset.goal);
+}
+
+async function screenGoal(id) {
+  chrome(true, 'goals');
+  const g = await DB.get('goals', id);
+  if (!g || g.deleted) { location.hash = '#/goals'; return; }
+  const y = window.scrollY;
+  const st = await goalSteps(id);
+  const done = st.filter(s => s.done).length, n = st.length, pct = n ? Math.round(done / n * 100) : 0;
+  view.innerHTML = `<section class="narrow">
+    <button class="back" data-href="#/goals">${svg('back', 2)}Все цели</button>
+    <div class="card goal-page" id="day-card">
+      <div class="cover-box big">${await coverHtml(g)}${g.done ? '<span class="badge">Сбылось ✦</span>' : ''}</div>
+      <div class="card-h" style="margin-top:16px"><h2>${esc(g.title)}</h2></div>
+      <div class="meta"><span>${n ? 'Готово ' + done + ' из ' + n : 'Пока нет шагов'}</span><b>${pct}%</b></div>
+      <div class="bar"><i style="width:${pct}%"></i></div>
+      ${n ? '<ul class="tasks">' + st.map(x => `<li class="task${x.done ? ' done' : ''}">
+          <button class="chk" data-step="${x.id}" aria-label="Отметить">${CHECK_STAR}</button>
+          <span>${esc(x.text)}</span>
+          <button class="del" data-step-del="${x.id}" aria-label="Удалить">${svg('x', 2)}</button></li>`).join('') + '</ul>'
+        : '<p class="empty">Разбейте цель на шаги — так её легче достичь ✦</p>'}
+      <form class="add"><input placeholder="Новый шаг…" maxlength="200" enterkeyhint="done"><button type="submit" aria-label="Добавить">+</button></form>
+    </div>
+    <div class="goal-actions">
+      <button class="btn-ghost" id="edit-goal">Изменить</button>
+      <button class="btn-ghost" id="del-goal">Удалить цель</button>
+    </div>
+  </section>`;
+  view.querySelector('.back').onclick = () => location.hash = '#/goals';
+  const rerender = () => screenGoal(id);
+  view.querySelectorAll('[data-step]').forEach(b => b.onclick = async () => {
+    const s = await DB.get('steps', b.dataset.step); s.done = !s.done; await DB.put('steps', s);
+    await checkGoalDone(id); rerender();
+  });
+  view.querySelectorAll('[data-step-del]').forEach(b => b.onclick = async () => {
+    await DB.remove('steps', b.dataset.stepDel); await checkGoalDone(id); rerender(); toast('Шаг удалён');
+  });
+  view.querySelector('form.add').onsubmit = async e => {
+    e.preventDefault();
+    const v = e.target[0].value.trim(); if (!v) return;
+    await DB.put('steps', { goalId: id, text: v, done: false, order: st.length, createdAt: Date.now() });
+    await checkGoalDone(id); await rerender();
+    view.querySelector('form.add input').focus();
+  };
+  view.querySelector('#edit-goal').onclick = () => openGoalSheet(g);
+  view.querySelector('#del-goal').onclick = async () => {
+    if (!confirm('Удалить цель «' + g.title + '» со всеми шагами?')) return;
+    for (const s of st) await DB.remove('steps', s.id);
+    await DB.remove('images', 'goal-' + id);
+    await DB.remove('goals', id);
+    location.hash = '#/goals'; toast('Цель удалена');
+  };
+  window.scrollTo(0, y);
+}
+
+// all steps done -> the goal has come true (and back, if a step is unchecked or added)
+async function checkGoalDone(id) {
+  const g = await DB.get('goals', id), st = await goalSteps(id);
+  const all = st.length > 0 && st.every(s => s.done);
+  if (all && !g.done) { g.done = true; g.doneAt = Date.now(); await DB.put('goals', g); celebrate(g.title); }
+  else if (!all && g.done) { g.done = false; g.doneAt = null; await DB.put('goals', g); }
+}
+function celebrate(title) {
+  const o = document.createElement('div');
+  o.className = 'sheet celebrate';
+  let stars = '';
+  for (let i = 0; i < 14; i++) stars += `<i style="left:${Math.random() * 100}%;top:${Math.random() * 100}%;animation-delay:${(Math.random() * 1.2).toFixed(2)}s"></i>`;
+  o.innerHTML = `<div class="cele-box">${stars}
+    <svg class="cele-star" viewBox="0 0 24 24"><path d="${STAR_PATH}"/></svg>
+    <h2>Цель сбылась!</h2><p>«${esc(title)}»</p>
+    <button class="btn wide">Ура ✦</button></div>`;
+  document.body.appendChild(o);
+  const close = () => o.remove();
+  o.querySelector('button').onclick = close;
+  o.onclick = e => { if (e.target === o) close(); };
+}
+
+async function openGoalSheet(g) {
+  const sheet = document.createElement('div');
+  sheet.className = 'sheet';
+  document.body.appendChild(sheet); document.body.classList.add('locked');
+  const close = () => { sheet.remove(); document.body.classList.remove('locked'); };
+  sheet.onclick = e => { if (e.target === sheet) close(); };
+  let file = null, removeImg = false;
+  const hasImg = g ? !!(await imgUrl('goal-' + g.id)) : false;
+  sheet.innerHTML = `<div class="sheet-box">
+    <div class="sheet-h"><h2>${g ? 'Изменить цель' : 'Новая цель'}</h2><button class="icon-btn" data-close aria-label="Закрыть">${svg('x', 2)}</button></div>
+    <label class="lbl">Название<input class="field" id="gt" maxlength="80" placeholder="Например, на лыжах в Альпы" value="${g ? esc(g.title) : ''}"></label>
+    <div class="lbl">Картинка</div>
+    <div class="pick">
+      <div class="pick-prev" id="prev">${g && hasImg ? `<img src="${await imgUrl('goal-' + g.id)}" alt="">` : COVER_STUB}</div>
+      <div class="pick-btns">
+        <label class="btn-ghost">Выбрать фото<input type="file" accept="image/*" id="gf" hidden></label>
+        <button class="link-del" id="gr" ${g && hasImg ? '' : 'hidden'}>Убрать картинку</button>
+      </div>
+    </div>
+    <button class="btn wide" id="gsave" style="margin-top:20px">${g ? 'Сохранить' : 'Создать цель'}</button>
+  </div>`;
+  const t = sheet.querySelector('#gt'); if (!g) t.focus();
+  sheet.querySelector('[data-close]').onclick = close;
+  sheet.querySelector('#gf').onchange = e => {
+    file = e.target.files[0]; if (!file) return; removeImg = false;
+    sheet.querySelector('#prev').innerHTML = `<img src="${URL.createObjectURL(file)}" alt="">`;
+    sheet.querySelector('#gr').hidden = false;
+  };
+  sheet.querySelector('#gr').onclick = () => {
+    file = null; removeImg = true;
+    sheet.querySelector('#prev').innerHTML = COVER_STUB; sheet.querySelector('#gr').hidden = true;
+  };
+  sheet.querySelector('#gsave').onclick = async () => {
+    const title = t.value.trim(); if (!title) { t.focus(); return; }
+    const btn = sheet.querySelector('#gsave'); btn.disabled = true; btn.textContent = 'Сохраняю…';
+    const rec = g ? Object.assign(g, { title }) : { title, done: false, doneAt: null, createdAt: Date.now() };
+    await DB.put('goals', rec);
+    try {
+      if (file) await saveImage('goal-' + rec.id, file);
+      else if (removeImg) { await DB.remove('images', 'goal-' + rec.id); if (imgUrls['goal-' + rec.id]) { URL.revokeObjectURL(imgUrls['goal-' + rec.id]); delete imgUrls['goal-' + rec.id]; } }
+    } catch (err) { toast('Не получилось загрузить картинку'); }
+    close();
+    if (g) route(); else location.hash = '#/goal/' + rec.id;
+  };
+}
+
 /* ---------- backgrounds ---------- */
 const BGS = [
   ['night', 'Горы ночью', false],
@@ -534,13 +719,14 @@ function screenWelcome() {
 /* ---------- router ---------- */
 async function route() {
   if (!name) return screenWelcome();
-  const r = (location.hash.replace(/^#\/?/, '') || 'today').split('/')[0];
+  const parts = (location.hash.replace(/^#\/?/, '') || 'today').split('/'), r = parts[0];
   window.scrollTo(0, 0);
   switch (r) {
     case 'today': return screenHome();
     case 'day': return screenDay();
     case 'care': return screenCare();
-    case 'goals': return screenStub('goals', 'Большие дела', 'Цели с картинкой и шагами появятся здесь совсем скоро.');
+    case 'goals': return screenGoals();
+    case 'goal': return screenGoal(parts[1]);
     case 'diary': return screenStub('diary', 'Дневник', 'Заметки с фото появятся здесь совсем скоро.');
     case 'more': return screenMore();
     case 'balance': return screenStub('more', 'Колесо баланса', 'Восемь сфер жизни появятся здесь совсем скоро.', '#/more');
