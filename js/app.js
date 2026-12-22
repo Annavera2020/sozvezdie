@@ -1224,6 +1224,172 @@ async function openNoteSheet(n) {
   if (!n) sheet.querySelector('#nt').focus();
 }
 
+/* ---------- library: PDF books ---------- */
+// PDF.js (Mozilla, Apache-2.0) lives in lib/pdfjs and is loaded only when a book is opened or added
+let pdfjsP = null;
+const libUrl = f => new URL('lib/pdfjs/' + f, location.href.split('#')[0]).href;
+function loadPdfjs() {
+  if (!pdfjsP) pdfjsP = import(libUrl('pdf.min.mjs')).then(m => { m.GlobalWorkerOptions.workerSrc = libUrl('pdf.worker.min.mjs'); return m; })
+    .catch(e => { pdfjsP = null; throw e; });
+  return pdfjsP;
+}
+async function openPdf(blob) {
+  const m = await loadPdfjs();
+  return m.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), standardFontDataUrl: libUrl('standard_fonts/') }).promise;
+}
+const BOOK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h10l3 3v15H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M8 8h7M8 12h7M8 16h4"/></svg>`;
+const BMARK = on => `<svg viewBox="0 0 24 24" fill="${on ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M6 3h12v18l-6-4-6 4z"/></svg>`;
+const pagesWord = n => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? 'страница' : a >= 2 && a <= 4 && (b < 12 || b > 14) ? 'страницы' : 'страниц'; };
+
+async function addBook(file) {
+  if (!file) return;
+  if (!/pdf$/i.test(file.type) && !/\.pdf$/i.test(file.name)) { toast('Нужен файл PDF'); return; }
+  toast('Добавляю книгу…');
+  try {
+    const doc = await openPdf(file);
+    const id = DB.uid();
+    // cover: the first page, small
+    const pg = await doc.getPage(1), vp0 = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: 360 / vp0.width });
+    const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height;
+    await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+    const cover = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.8));
+    await DB.put('images', { id: 'book-' + id, blob: cover, type: 'image/jpeg' });
+    await DB.put('bookfiles', { id, blob: file, name: file.name });
+    const title = file.name.replace(/\.pdf$/i, '').replace(/[_]+/g, ' ').trim() || 'Книга';
+    await DB.put('books', { id, title, pages: doc.numPages, page: 1, bookmarks: [], addedAt: Date.now(), lastOpened: 0, size: file.size });
+    doc.destroy();
+    toast('Книга добавлена');
+  } catch (e) {
+    console.warn(e);
+    toast(e && e.name === 'PasswordException' ? 'Книга защищена паролем — открыть нельзя' : 'Не получилось открыть этот PDF');
+  }
+}
+
+async function screenLibrary() {
+  chrome(true, 'more');
+  const books = (await DB.all('books')).sort((a, b) => (b.lastOpened || b.addedAt) - (a.lastOpened || a.addedAt));
+  let cards = '';
+  for (const b of books) {
+    const u = await imgUrl('book-' + b.id), pct = Math.round(b.page / b.pages * 100);
+    cards += `<div class="book" data-book="${b.id}" role="button" tabindex="0">
+      <div class="book-cover">${u ? `<img src="${u}" alt="">` : BOOK}</div>
+      <b>${esc(b.title)}</b>
+      <div class="bar"><i style="width:${pct}%"></i></div>
+      <small>стр. ${b.page} из ${b.pages} · ${pct}%</small></div>`;
+  }
+  view.innerHTML = `<section class="narrow">
+    <button class="back" data-href="#/more">${svg('back', 2)}Назад</button>
+    <h1>Библиотека</h1>
+    <p class="sub">Книги в PDF — читаются и без интернета</p>
+    <label class="btn wide add-book" style="margin:20px 0 16px">+ Добавить книгу (PDF)<input type="file" accept="application/pdf,.pdf" hidden id="bf"></label>
+    ${cards ? `<div class="shelf">${cards}</div>` : `<div class="card"><p class="hint" style="text-align:center;margin:0">Добавьте свою первую книгу в формате PDF — с телефона или компьютера. Приложение запомнит, где вы остановились.</p></div>`}
+  </section>`;
+  view.querySelector('.back').onclick = () => location.hash = '#/more';
+  view.querySelector('#bf').onchange = async e => { const lbl = view.querySelector('.add-book'); lbl.classList.add('busy'); await addBook(e.target.files[0]); screenLibrary(); };
+  view.querySelectorAll('[data-book]').forEach(b => b.onclick = () => location.hash = '#/book/' + b.dataset.book);
+}
+
+let readNight = false;
+async function screenBook(id) {
+  chrome(false);
+  const book = await DB.get('books', id), file = await DB.get('bookfiles', id);
+  if (!book || book.deleted || !file) { location.hash = '#/library'; return; }
+  view.innerHTML = `<section class="reader">
+    <div class="rbar">
+      <button class="icon-btn" id="rback" aria-label="К полке">${svg('back', 2)}</button>
+      <span class="rtitle">${esc(book.title)}</span>
+      <button class="icon-btn" id="rbm" aria-label="Закладка"></button>
+      <button class="icon-btn" id="rnight" aria-label="Ночное чтение">${svg('moon')}</button>
+      <button class="icon-btn" id="rmenu" aria-label="Меню">${svg('more')}</button>
+    </div>
+    <div class="rpage${readNight ? ' night-read' : ''}" id="rpage"><canvas id="cv"></canvas><p class="hint rload" id="rload">Открываю книгу…</p></div>
+    <div class="rnav">
+      <button class="round" id="prev" aria-label="Назад">‹</button>
+      <span class="pg">стр. <input id="pgi" type="number" inputmode="numeric" min="1" max="${book.pages}" value="${book.page}"> из ${book.pages}</span>
+      <button class="round plus" id="next" aria-label="Дальше">›</button>
+      <span class="zoom"><button class="zb" id="zout" aria-label="Мельче">−</button><button class="zb" id="zfit">по ширине</button><button class="zb" id="zin" aria-label="Крупнее">+</button></span>
+    </div>
+  </section>`;
+  let doc;
+  try { doc = await openPdf(file.blob); }
+  catch (e) { view.querySelector('#rload').textContent = navigator.onLine ? 'Не получилось открыть книгу' : 'Читалка ещё не скачана — откройте библиотеку один раз с интернетом'; return; }
+  const cv = view.querySelector('#cv'), box = view.querySelector('#rpage'), pgi = view.querySelector('#pgi');
+  let page = Math.min(Math.max(1, book.page || 1), doc.numPages), zoom = 1, task = null, saveT;
+  const drawBm = () => { view.querySelector('#rbm').innerHTML = BMARK((book.bookmarks || []).includes(page)); view.querySelector('#rbm').classList.toggle('on', (book.bookmarks || []).includes(page)); };
+  async function render() {
+    view.querySelector('#rload').hidden = true;
+    const pg = await doc.getPage(page);
+    const base = pg.getViewport({ scale: 1 }), dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const fit = (box.clientWidth - 2) / base.width, vp = pg.getViewport({ scale: fit * zoom * dpr });
+    if (task) { try { task.cancel(); } catch (e) {} }
+    cv.width = vp.width; cv.height = vp.height; cv.style.width = (vp.width / dpr) + 'px';
+    task = pg.render({ canvasContext: cv.getContext('2d'), viewport: vp });
+    try { await task.promise; } catch (e) { /* cancelled by a newer render */ }
+    pgi.value = page; drawBm();
+    clearTimeout(saveT);
+    saveT = setTimeout(() => { book.page = page; book.lastOpened = Date.now(); DB.put('books', book); }, 600);
+  }
+  const go = n => { n = Math.min(Math.max(1, n), doc.numPages); if (n === page) return; page = n; box.scrollTo(0, 0); render(); };
+  view.querySelector('#prev').onclick = () => go(page - 1);
+  view.querySelector('#next').onclick = () => go(page + 1);
+  pgi.onchange = () => go(parseInt(pgi.value, 10) || page);
+  view.querySelector('#zin').onclick = () => { zoom = Math.min(3, +(zoom + 0.25).toFixed(2)); render(); };
+  view.querySelector('#zout').onclick = () => { zoom = Math.max(0.5, +(zoom - 0.25).toFixed(2)); render(); };
+  view.querySelector('#zfit').onclick = () => { zoom = 1; render(); };
+  view.querySelector('#rback').onclick = () => { book.page = page; book.lastOpened = Date.now(); DB.put('books', book); doc.destroy(); location.hash = '#/library'; };
+  view.querySelector('#rnight').onclick = async () => { readNight = !readNight; box.classList.toggle('night-read', readNight); await DB.setSetting('readNight', readNight); };
+  view.querySelector('#rbm').onclick = async () => {
+    const bm = book.bookmarks || (book.bookmarks = []), i = bm.indexOf(page);
+    if (i >= 0) bm.splice(i, 1); else { bm.push(page); bm.sort((a, b) => a - b); }
+    await DB.put('books', book); drawBm(); toast(i >= 0 ? 'Закладка убрана' : 'Закладка на стр. ' + page);
+  };
+  view.querySelector('#rmenu').onclick = () => bookMenu(book, go);
+  // swipe to turn pages when the page is not zoomed in
+  let sx = null, sy = null;
+  box.ontouchstart = e => { if (e.touches.length === 1) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; } };
+  box.ontouchend = e => {
+    if (sx == null || zoom > 1) { sx = null; return; }
+    const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; sx = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) go(page + (dx < 0 ? 1 : -1));
+  };
+  const onKey = e => { if (!location.hash.startsWith('#/book/')) { document.removeEventListener('keydown', onKey); return; } if (e.target.tagName === 'INPUT') return;
+    if (e.key === 'ArrowRight' || e.key === 'PageDown') go(page + 1); if (e.key === 'ArrowLeft' || e.key === 'PageUp') go(page - 1); };
+  document.addEventListener('keydown', onKey);
+  let rt; window.onresize = () => { if (!location.hash.startsWith('#/book/')) { window.onresize = null; return; } clearTimeout(rt); rt = setTimeout(render, 200); };
+  render();
+}
+
+function bookMenu(book, go) {
+  const sheet = document.createElement('div');
+  sheet.className = 'sheet';
+  document.body.appendChild(sheet); document.body.classList.add('locked');
+  const close = () => { sheet.remove(); document.body.classList.remove('locked'); };
+  sheet.onclick = e => { if (e.target === sheet) close(); };
+  const bm = book.bookmarks || [];
+  sheet.innerHTML = `<div class="sheet-box">
+    <div class="sheet-h"><h2>Книга</h2><button class="icon-btn" data-close aria-label="Закрыть">${svg('x', 2)}</button></div>
+    <div class="sec-t" style="margin-top:0">Закладки</div>
+    ${bm.length ? `<div class="results">${bm.map(n => `<button class="res" data-go="${n}"><span>Страница ${n}</span><b>›</b></button>`).join('')}</div>`
+      : '<p class="hint">Пока нет. Нажмите на значок закладки вверху, чтобы отметить страницу.</p>'}
+    <label class="lbl">Название<input class="field" id="btitle" maxlength="80" value="${esc(book.title)}"></label>
+    <button class="btn wide" id="bsave" style="margin-top:12px">Сохранить название</button>
+    <p class="hint" style="margin-top:14px">${book.pages} ${pagesWord(book.pages)} · ${(book.size / 1048576).toFixed(1).replace('.', ',')} МБ на устройстве</p>
+    <button class="link-del" id="bdel">Удалить книгу</button>
+  </div>`;
+  sheet.querySelector('[data-close]').onclick = close;
+  sheet.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { close(); go(+b.dataset.go); });
+  sheet.querySelector('#bsave').onclick = async () => {
+    const t = sheet.querySelector('#btitle').value.trim(); if (!t) return;
+    book.title = t; await DB.put('books', book); close(); toast('Сохранено');
+    const el = view.querySelector('.rtitle'); if (el) el.textContent = t;
+  };
+  sheet.querySelector('#bdel').onclick = async () => {
+    if (!confirm('Удалить книгу «' + book.title + '» с этого устройства?')) return;
+    await DB.remove('bookfiles', book.id); await DB.remove('images', 'book-' + book.id); await DB.remove('books', book.id);
+    close(); location.hash = '#/library'; toast('Книга удалена');
+  };
+}
+
 /* ---------- backgrounds ---------- */
 const BGS = [
   ['night', 'Горы ночью', false],
@@ -1338,7 +1504,8 @@ async function route() {
     case 'note': return screenNote(parts[1]);
     case 'more': return screenMore();
     case 'balance': balMonth = monthKey(new Date()); return screenBalance();
-    case 'library': return screenStub('more', 'Библиотека', 'Читалка PDF появится здесь совсем скоро.', '#/more');
+    case 'library': return screenLibrary();
+    case 'book': return screenBook(parts[1]);
     case 'settings': return screenSettings();
     default: location.hash = '#/today';
   }
@@ -1364,7 +1531,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 }
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 
-migrateSleep().catch(() => {}).then(() => Promise.all([DB.getSetting('name', ''), DB.getSetting('goals', null), DB.getSetting('bg', 'night'), DB.getSetting('spheres', null), DB.getSetting('accent', 'indigo')]).then(([n, g, bg, sp, ac]) => {
+migrateSleep().catch(() => {}).then(() => Promise.all([DB.getSetting('name', ''), DB.getSetting('goals', null), DB.getSetting('bg', 'night'), DB.getSetting('spheres', null), DB.getSetting('accent', 'indigo'), DB.getSetting('readNight', false)]).then(([n, g, bg, sp, ac, rn]) => {
+  readNight = !!rn;
   applyAccent(ac);
   if (sp && sp.length === 8) sphereNames = sp;
   name = n; if (g) goals = Object.assign(goals, g); if (!Array.isArray(goals.quick)) goals.quick = [300, 500, 800]; applyBg(bg); route();

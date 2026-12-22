@@ -2,7 +2,7 @@
 // Every record carries id, updatedAt and deleted, so it can later be synced to the student's Google Sheet.
 // Every change is also written to "outbox": the queue the sync step will send.
 const DB = (() => {
-  const NAME = 'sozvezdie', VER = 6;
+  const NAME = 'sozvezdie', VER = 7;
   let dbp;
 
   function open() {
@@ -40,6 +40,10 @@ const DB = (() => {
         if (old < 6) {
           const d = db.createObjectStore('diary', { keyPath: 'id' });   // diary notes: date, text, mood 1..5, photos [image ids]
           d.createIndex('date', 'date');
+        }
+        if (old < 7) {
+          db.createObjectStore('books', { keyPath: 'id' });             // library: title, pages, page, bookmarks
+          db.createObjectStore('bookfiles', { keyPath: 'id' });         // the PDF itself as Blob (same id as the book)
         }
       };
       r.onsuccess = () => {
@@ -93,7 +97,7 @@ const DB = (() => {
 
   async function remove(store, id) {
     const rec = await get(store, id);
-    if (rec) { rec.deleted = true; await put(store, rec); }
+    if (rec) { rec.deleted = true; delete rec.blob; await put(store, rec); }   // blobs (photos, PDFs) are freed right away
   }
 
   async function getSetting(k, def) {
