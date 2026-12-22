@@ -152,31 +152,67 @@ const getSleep = d => DB.get('sleep', 'sleep-' + d);
 const getWater = async d => { const r = await DB.get('water', 'water-' + d); return r && !r.deleted ? r.glasses : 0; };
 const DROP = (on, w = 26, h = 33) => `<svg class="dr${on ? ' on' : ''}" viewBox="0 0 15 19" width="${w}" height="${h}"><path d="M7.5 1S1.5 7.6 1.5 12a6 6 0 0 0 12 0C13.5 7.6 7.5 1 7.5 1z" stroke-width="1.2"/></svg>`;
 
+// Each day keeps its own wake-up (morning) and bedtime (evening): { wake, bed, v: 2 }.
+// Sleep of the night before day D = bedtime of D-1 -> wake-up of D.
+async function nightOf(d) {
+  const cur = await getSleep(d), prev = await getSleep(iso(addDays(parse(d), -1)));
+  const bed = prev && !prev.deleted ? prev.bed : '', wake = cur && !cur.deleted ? cur.wake : '';
+  return { bed, wake, mins: sleepMins({ bed, wake }) };
+}
+// records from before 22.12.2026 kept "bed of the previous evening" in day D: move it to D-1 once
+async function migrateSleep() {
+  if (await DB.getSetting('sleepModel', 1) >= 2) return;
+  const old = (await DB.all('sleep')).filter(r => !r.v).sort((a, b) => a.date < b.date ? -1 : 1);
+  for (const r of old) {
+    const pd = iso(addDays(parse(r.date), -1));
+    const prev = (await getSleep(pd)) || { id: 'sleep-' + pd, date: pd, wake: '', bed: '' };
+    if (r.bed && !(prev.v && prev.bed)) { prev.bed = r.bed; }
+    prev.v = 2; prev.wake = prev.wake || '';
+    await DB.put('sleep', prev);
+    await DB.put('sleep', { id: r.id, date: r.date, wake: r.wake || '', bed: '', v: 2 });
+  }
+  await DB.setSetting('sleepModel', 2);
+}
+
 async function sleepCard() {
   const rec = await getSleep(sel);
-  const m = sleepMins(rec), goal = goals.sleep * 60;
+  const n = await nightOf(sel), m = n.mins, goal = goals.sleep * 60;
   const pct = m == null ? 0 : Math.min(100, Math.round(m / goal * 100));
-  const d = parse(sel);
-  let status = 'Отметьте, во сколько легли и встали';
+  let status = 'Отметьте подъём сегодня и отбой вчера вечером';
   if (m != null) status = m >= goal ? 'Цель выполнена ✦' : 'До цели не хватило ' + fmtGap(goal - m);
+  else if (n.wake && !n.bed) status = 'Не отмечен отбой накануне — откройте вчерашний день';
+  else if (n.bed && !n.wake) status = 'Отметьте, во сколько встали';
+  // week: sleep of every night of the selected week
+  const mon = mondayOf(parse(sel));
+  let bars = '';
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(mon, i), k = iso(d), nn = await nightOf(k);
+    const h = nn.mins == null ? 0 : Math.min(100, Math.round(nn.mins / (12 * 60) * 100));
+    bars += `<button class="sw-day${k === sel ? ' sel' : ''}${nn.mins != null && nn.mins >= goal ? ' ok' : ''}" data-day="${k}">
+      <span class="sw-val">${nn.mins == null ? '' : fmtDur(nn.mins)}</span>
+      <span class="sw-bar"><i style="height:${h}%"></i><em style="bottom:${Math.round(goal / 720 * 100)}%"></em></span>
+      <small>${DOW_S[d.getDay()]}</small><b>${d.getDate()}</b></button>`;
+  }
   return `<div class="card" id="sleep-card">
     <div class="card-h"><h2>Сон</h2><span class="date">Цель ${String(goals.sleep).replace('.', ',')} ч</span></div>
-    <p class="hint" style="margin-top:2px">Ночь на ${human(d)}</p>
+    <p class="hint" style="margin-top:2px">Ночь на ${human(parse(sel))}${n.bed && n.wake ? ' · ' + n.bed + ' → ' + n.wake : ''}</p>
     <div class="sleep-big">${m == null ? '—' : fmtDur(m)}</div>
     <div class="night"><span class="ico">${svg('moon')}</span>
       <div class="track"><i style="width:${pct}%"></i>${m == null ? '' : `<b style="left:${pct}%"></b>`}</div>
       <span class="ico sun">${svg('sun')}</span></div>
     <div class="times">
-      <label>Отбой<input type="time" id="bed" value="${rec && !rec.deleted ? rec.bed || '' : ''}"></label>
       <label>Подъём<input type="time" id="wake" value="${rec && !rec.deleted ? rec.wake || '' : ''}"></label>
+      <label>Отбой вечером<input type="time" id="bed" value="${rec && !rec.deleted ? rec.bed || '' : ''}"></label>
     </div>
     <p class="hint">${status}</p>
+    <div class="sw-title">Сон за неделю</div>
+    <div class="sleep-week">${bars}</div>
   </div>`;
 }
 function bindSleep(rerender) {
   const bed = view.querySelector('#bed'), wake = view.querySelector('#wake');
   const save = async () => {
-    await DB.put('sleep', { id: 'sleep-' + sel, date: sel, bed: bed.value, wake: wake.value });
+    await DB.put('sleep', { id: 'sleep-' + sel, date: sel, wake: wake.value, bed: bed.value, v: 2 });
     rerender();
   };
   bed.onchange = save; wake.onchange = save;
@@ -365,7 +401,7 @@ async function screenHome() {
   const h = new Date().getHours();
   const g = h < 5 ? 'Доброй ночи' : h < 12 ? 'Доброе утро' : h < 18 ? 'Добрый день' : 'Добрый вечер';
   const t = new Date();
-  const sm = sleepMins(await getSleep(sel)), sr = await getSleep(sel);
+  const sn = await nightOf(sel), sm = sn.mins, sr = sn;
   const wn = await getWater(sel);
   let miniDrops = '';
   for (let i = 0; i < Math.min(goals.water, 10); i++) miniDrops += DROP(i < wn, 14, 18);
@@ -859,8 +895,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 }
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 
-Promise.all([DB.getSetting('name', ''), DB.getSetting('goals', null), DB.getSetting('bg', 'night'), DB.getSetting('spheres', null)]).then(([n, g, bg, sp]) => {
+migrateSleep().catch(() => {}).then(() => Promise.all([DB.getSetting('name', ''), DB.getSetting('goals', null), DB.getSetting('bg', 'night'), DB.getSetting('spheres', null)]).then(([n, g, bg, sp]) => {
   if (sp && sp.length === 8) sphereNames = sp;
   name = n; if (g) goals = Object.assign(goals, g); applyBg(bg); route();
-});
+}));
 })();

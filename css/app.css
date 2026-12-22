@@ -163,6 +163,18 @@ h1 em{font-style:normal;color:var(--gold-soft)}
 .times input{background:var(--field);border:1px solid var(--line-soft);border-radius:14px;padding:11px 12px;font-size:18px;font-weight:600;color:var(--text);outline:none;color-scheme:var(--scheme);width:100%;min-height:48px}
 .times input:focus{border-color:var(--line)}
 
+.sw-title{font-family:var(--serif);font-weight:600;font-size:19px;color:var(--gold-soft);margin:20px 0 10px;padding-top:16px;border-top:1px solid var(--line-soft)}
+.sleep-week{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.sw-day{display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px 0;border-radius:12px}
+.sw-day.sel{background:var(--track)}
+.sw-val{font-size:10.5px;font-weight:600;min-height:14px;color:var(--text)}
+.sw-bar{position:relative;width:14px;height:78px;border-radius:8px;background:var(--track);overflow:hidden}
+.sw-bar i{position:absolute;left:0;right:0;bottom:0;border-radius:8px;background:linear-gradient(0deg,#7a68a6,var(--peach))}
+.sw-day.ok .sw-bar i{background:linear-gradient(0deg,var(--peach),var(--gold))}
+.sw-bar em{position:absolute;left:0;right:0;height:1.5px;background:var(--gold);opacity:.7}
+.sw-day small{font-size:11px;color:var(--muted)}
+.sw-day b{font-size:13px;font-weight:600}
+
 /* care: water */
 .drops-row{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 8px;margin:18px 0 6px}
 .drop{padding:4px;border-radius:10px;transition:transform .15s}
