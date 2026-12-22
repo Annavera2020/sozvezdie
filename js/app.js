@@ -375,7 +375,11 @@ function parseFood(text, pool) {
   }
   return { found, missed };
 }
-const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+// Opera exposes the API and turns the microphone on, but never returns any text: treat it as unsupported
+const IS_OPERA = /OPR\/|Opera|OPX\//.test(navigator.userAgent);
+const SpeechRec = IS_OPERA ? null : (window.SpeechRecognition || window.webkitSpeechRecognition);
+const NO_VOICE = IS_OPERA ? 'В Opera голос не распознаётся. Откройте приложение в Chrome или Edge — или напишите фразу, можно микрофоном клавиатуры телефона.'
+  : 'Голос не распознался. Проверьте интернет и что браузеру разрешён микрофон, и скажите ещё раз — или напишите фразу.';
 
 const addMeal = (meal, rec) => DB.put('meals', Object.assign({ date: sel, meal, createdAt: Date.now() }, rec));
 
@@ -572,10 +576,7 @@ async function openFoodSheet(meal, done) {
 
   /* --- voice: listen, then confirm what was understood --- */
   function listenView() {
-    if (!SpeechRec) {
-      toast('Этот браузер не умеет слушать — нажмите микрофон на клавиатуре');
-      return confirmView('', true);
-    }
+    if (!SpeechRec) return confirmView('', true, NO_VOICE);
     if (!navigator.onLine) { toast('Для голоса нужен интернет'); return; }
     let text = '', done = false;
     sheet.innerHTML = `<div class="sheet-box">${head('Скажите, что съели', () => { done = true; try { rec.abort(); } catch (e) {} mainView(); })}
@@ -586,25 +587,29 @@ async function openFoodSheet(meal, done) {
     rec.lang = 'ru-RU'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
     wire(() => { done = true; try { rec.abort(); } catch (e) {} mainView(); });
     const said = sheet.querySelector('#said');
-    rec.onresult = e => { text = [...e.results].map(r => r[0].transcript).join(' '); said.textContent = text; said.classList.add('live'); };
+    let heard = false;
+    const silence = setTimeout(() => { if (!heard && !done) { done = true; try { rec.abort(); } catch (e) {} confirmView('', true, 'За 7 секунд не пришло ни одного слова. ' + NO_VOICE); } }, 7000);
+    rec.onresult = e => { heard = true; clearTimeout(silence); text = [...e.results].map(r => r[0].transcript).join(' '); said.textContent = text; said.classList.add('live'); };
     rec.onerror = e => {
       done = true;
       const m = { 'not-allowed': 'Разрешите приложению доступ к микрофону', 'service-not-allowed': 'Разрешите приложению доступ к микрофону',
         network: 'Нет интернета — голос не распознать', 'no-speech': 'Ничего не услышала, попробуйте ещё раз', 'audio-capture': 'Микрофон не найден' }[e.error];
-      if (e.error !== 'aborted') { toast(m || 'Не получилось распознать'); confirmView(text, true); }
+      clearTimeout(silence);
+      if (e.error !== 'aborted') confirmView(text, true, m || NO_VOICE);
     };
-    rec.onend = () => { if (!done) { done = true; confirmView(text, !text); } };
+    rec.onend = () => { clearTimeout(silence); if (!done) { done = true; confirmView(text, !text, text ? '' : 'Ничего не услышала. ' + NO_VOICE); } };
     const stop = () => { try { rec.stop(); } catch (e) {} };
     sheet.querySelector('#stop').onclick = stop; sheet.querySelector('#stopb').onclick = stop;
     try { rec.start(); } catch (e) { done = true; toast('Не получилось включить микрофон'); confirmView('', true); }
   }
-  function confirmView(text, typing) {
+  function confirmView(text, typing, why) {
     const { found, missed } = text ? parseFood(text, [...mine, ...FOODS]) : { found: [], missed: [] };
     const items = found.map(x => ({ name: x.f.n, grams: x.grams, kcal: x.kcal, kcal100: x.f.k, approx: !!x.f.a, label: x.label,
       ref: { n: x.f.n, k: x.f.k, u: x.f.u, g: x.f.g, cnt: x.f.cnt, a: x.f.a, my: x.f.my, c: x.f.c }, amount: x.amount, f: x.f, said: x.said }));
     const draw = () => {
       const tk = items.reduce((s, x) => s + x.kcal, 0);
       sheet.innerHTML = `<div class="sheet-box">${head(text ? 'Проверьте' : 'Напишите, что съели', () => mainView())}
+        ${why ? `<p class="voice-why">${esc(why)}</p>` : ''}
         <label class="lbl">${text ? 'Я услышала' : 'Можно одной фразой'}<textarea class="note" id="vt" rows="2" placeholder="два яйца, тарелка борща и кусок хлеба">${esc(text)}</textarea></label>
         <div class="voice-btns"><button class="btn-ghost" id="reparse">Разобрать ${text ? 'заново' : ''}</button><button class="btn-ghost" id="again">${MIC} Сказать ещё раз</button></div>
         ${items.length ? `<div class="sec-t">Нашла</div><div class="results">${items.map((x, i) => `<div class="res"><button class="vitem" data-v="${i}"><span>${esc(x.name)}<small>${esc(x.label)}</small></span>
@@ -615,6 +620,7 @@ async function openFoodSheet(meal, done) {
       </div>`;
       wire(() => mainView());
       sheet.querySelector('#reparse').onclick = () => confirmView(sheet.querySelector('#vt').value.trim(), true);
+      if (!SpeechRec) sheet.querySelector('#again').hidden = true;
       sheet.querySelector('#again').onclick = () => listenView();
       sheet.querySelectorAll('[data-vd]').forEach(b => b.onclick = () => { items.splice(+b.dataset.vd, 1); draw(); });
       sheet.querySelectorAll('[data-v]').forEach(b => b.onclick = () => {
@@ -1145,17 +1151,20 @@ async function screenNote(id) {
 
 // dictation into a text field: tap the mic, speak, the words are added to the text
 function dictateInto(ta, btn) {
-  if (!SpeechRec) { toast('Этот браузер не умеет слушать — нажмите микрофон на клавиатуре'); ta.focus(); return null; }
+  if (!SpeechRec) { toast(IS_OPERA ? 'В Opera голос не работает — откройте в Chrome или Edge' : 'Здесь голос не работает — нажмите микрофон на клавиатуре'); ta.focus(); return null; }
   if (!navigator.onLine) { toast('Для голоса нужен интернет'); return null; }
   const rec = new SpeechRec(); rec.lang = 'ru-RU'; rec.interimResults = true; rec.continuous = true;
   const base = ta.value ? ta.value.replace(/\s*$/, ' ') : '';
+  let heard = false;
+  const silence = setTimeout(() => { if (!heard) { try { rec.abort(); } catch (e) {} toast('Голос не распознался — проверьте интернет и доступ к микрофону'); } }, 7000);
   rec.onresult = e => {
+    heard = true; clearTimeout(silence);
     const t = [...e.results].map(r => r[0].transcript).join(' ').trim();
     ta.value = base + (t ? t.charAt(0).toUpperCase() + t.slice(1) : '');
   };
   const stop = () => { btn.classList.remove('on'); btn.onclick = () => { const r2 = dictateInto(ta, btn); }; };
   rec.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') toast('Разрешите приложению доступ к микрофону'); else if (e.error === 'network') toast('Нет интернета — голос не распознать'); stop(); };
-  rec.onend = stop;
+  rec.onend = () => { clearTimeout(silence); stop(); };
   try { rec.start(); btn.classList.add('on'); btn.onclick = () => { try { rec.stop(); } catch (e) {} }; } catch (e) { toast('Не получилось включить микрофон'); return null; }
   return rec;
 }
