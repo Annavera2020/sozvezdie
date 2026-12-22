@@ -1265,7 +1265,7 @@ function screenSettings() {
         <button data-acc="plum" class="${accent === 'plum' ? 'on' : ''}"><i style="background:linear-gradient(160deg,#f6c1b0,#eaa9cb)"></i>Слива</button></div></div>
     <div class="card"><div class="label">Цели</div>
       <label class="row">Сон, часов<select id="g-sleep">${opts([6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10], goals.sleep, v => String(v).replace('.', ','))}</select></label>
-      <label class="row">Вода, стаканов в день<select id="g-water">${opts([4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16], goals.water)}</select></label>
+      <label class="row">Вода, стаканов в день<select id="g-water">${opts([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], goals.water)}</select></label>
       <label class="row">Объём стакана<select id="g-glass">${opts([150, 200, 250, 300, 330, 400, 500], goals.glass, v => v + ' мл')}</select></label>
       <label class="row">Быстрая отметка «Лёгкий», ккал<select id="q0">${opts([150, 200, 250, 300, 350, 400], goals.quick[0])}</select></label>
       <label class="row">«Обычный», ккал<select id="q1">${opts([300, 400, 450, 500, 550, 600, 700], goals.quick[1])}</select></label>
