@@ -136,7 +136,7 @@ function bindDayCard(rerender) {
 }
 
 /* ---------- care: sleep & water ---------- */
-let goals = { sleep: 8, water: 8, glass: 250, kcal: 2000 };   // hours, glasses, ml per glass, kcal a day
+let goals = { sleep: 8, water: 8, glass: 250, kcal: 2000, quick: [300, 500, 800] };   // hours, glasses, ml per glass, kcal a day, quick marks
 const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
 function sleepMins(rec) {
   if (!rec || rec.deleted || !rec.bed || !rec.wake) return null;
@@ -244,11 +244,18 @@ function bindWater(rerender) {
 }
 
 /* ---------- care: nutrition ---------- */
-const MEALS = [['breakfast', 'Завтрак'], ['lunch', 'Обед'], ['dinner', 'Ужин'], ['snack', 'Перекус']];
+// Nobody weighs food at home: food is added in habitual measures (piece, slice, spoon, portion S/M/L),
+// by one-tap quick marks, from "recent", or by repeating yesterday's meal. Grams are optional.
+const MEALS = [['breakfast', 'Завтрак', 'завтрак'], ['lunch', 'Обед', 'обед'], ['dinner', 'Ужин', 'ужин'], ['snack', 'Перекус', 'перекус']];
+const QUICK = [['Лёгкий', 0], ['Обычный', 1], ['Плотный', 2]];
+const SIZES = [['Маленькая', 0.7], ['Обычная', 1], ['Большая', 1.4]];
 const num = n => Math.round(n).toLocaleString('ru-RU');
 const norm = s => s.toLowerCase().replace(/ё/g, 'е');
+const fmtQty = q => String(q).replace('.', ',');
 const dayMeals = async d => (await DB.byIndex('meals', 'date', d)).sort((a, b) => a.createdAt - b.createdAt);
 const sumKcal = list => list.reduce((s, x) => s + (x.kcal || 0), 0);
+const mealWord = (k, form) => { const m = MEALS.find(x => x[0] === k); return form ? m[2] : m[1]; };
+const quickName = (qi, meal) => QUICK[qi][0] + ' ' + mealWord(meal, true);   // «Лёгкий завтрак»
 
 async function foodCard() {
   const list = await dayMeals(sel);
@@ -256,16 +263,16 @@ async function foodCard() {
   const rows = MEALS.map(([k, label]) => {
     const items = list.filter(x => x.meal === k);
     return `<div class="meal">
-      <div class="meal-h"><b>${label}</b><span>${items.length ? num(sumKcal(items)) + ' ккал' : ''}</span>
-        <button class="meal-add" data-add="${k}" aria-label="Добавить в ${label.toLowerCase()}">+</button></div>
-      ${items.map(x => `<div class="food"><span class="fn">${esc(x.name)}<small>${num(x.grams)} г</small></span>
+      <div class="meal-h"><b>${label}</b><span>${items.length ? '≈ ' + num(sumKcal(items)) + ' ккал' : ''}</span>
+        <button class="meal-add" data-add="${k}" aria-label="Добавить: ${label.toLowerCase()}">+</button></div>
+      ${items.map(x => `<div class="food"><span class="fn">${esc(x.name)}<small>${esc(x.label || num(x.grams) + ' г')}</small></span>
         <span class="fk">${x.approx ? '≈ ' : ''}${num(x.kcal)}</span>
         <button class="del" data-food-del="${x.id}" aria-label="Удалить">${svg('x', 2)}</button></div>`).join('')}
     </div>`;
   }).join('');
   return `<div class="card" id="food-card">
     <div class="card-h"><h2>Питание</h2><span class="date">Цель ${num(goals.kcal)} ккал</span></div>
-    <div class="kcal-big">${num(total)} <small>ккал</small></div>
+    <div class="kcal-big">${list.length ? '≈ ' : ''}${num(total)} <small>ккал</small></div>
     <div class="bar"><i style="width:${pct}%"></i></div>
     <p class="hint" style="text-align:center">${total > goals.kcal ? 'Больше цели на ' + num(total - goals.kcal) + ' ккал' : 'Осталось ' + num(goals.kcal - total) + ' ккал'}</p>
     <div class="meals">${rows}</div>
@@ -278,102 +285,198 @@ function bindFood(rerender) {
   });
 }
 
-/* bottom sheet: search the reference, pick, enter grams */
+const addMeal = (meal, rec) => DB.put('meals', Object.assign({ date: sel, meal, createdAt: Date.now() }, rec));
+
+/* bottom sheet: quick marks, repeat yesterday, recent, search -> portion */
 async function openFoodSheet(meal, done) {
-  const mealLabel = MEALS.find(m => m[0] === meal)[1];
-  const mine = (await DB.all('myfoods')).map(f => ({ n: f.n, k: f.k, c: 'Мои продукты', my: f.id }));
+  const mealLabel = mealWord(meal), mealAcc = mealWord(meal, true);
+  const myList = async () => (await DB.all('myfoods')).map(f => ({ n: f.n, k: f.k, u: f.u || 'порция', g: f.g || 100, c: f.dish ? 'Мои блюда' : 'Мои продукты', my: f.id }));
+  let mine = await myList();
   const sheet = document.createElement('div');
   sheet.className = 'sheet';
-  document.body.appendChild(sheet);
-  document.body.classList.add('locked');
+  document.body.appendChild(sheet); document.body.classList.add('locked');
   const close = () => { sheet.remove(); document.body.classList.remove('locked'); };
+  const finish = msg => { close(); done(); toast(msg || 'Добавлено'); };
   sheet.onclick = e => { if (e.target === sheet) close(); };
+  const head = (title, back) => `<div class="sheet-h">${back ? `<button class="back" data-back>${svg('back', 2)}Назад</button>` : `<h2>${title}</h2>`}
+    <button class="icon-btn" data-close aria-label="Закрыть">${svg('x', 2)}</button></div>${back && title ? `<h2 class="sheet-title">${title}</h2>` : ''}`;
+  const wire = back => { sheet.querySelector('[data-close]').onclick = close; const b = sheet.querySelector('[data-back]'); if (b) b.onclick = back; };
 
-  function searchView(q = '') {
-    sheet.innerHTML = `<div class="sheet-box">
-      <div class="sheet-h"><h2>${mealLabel}</h2><button class="icon-btn" data-close aria-label="Закрыть">${svg('x', 2)}</button></div>
-      <input class="field" id="fq" placeholder="Найти: гречка, яблоко, борщ…" value="${esc(q)}" autocomplete="off" enterkeyhint="search">
-      <div class="results" id="results"></div>
-      <button class="btn-ghost wide" data-own>+ Своё блюдо или продукт</button>
-      <p class="hint" style="margin-top:12px">Калорийность продуктов — по базе USDA FoodData Central. У готовых блюд «≈»: значение среднее, рецепты бывают разные.</p>
+  // what was eaten before: unique by name, newest first
+  const all = (await DB.all('meals')).filter(x => !x.quick && x.ref).sort((a, b) => b.createdAt - a.createdAt);
+  const recent = []; const seen = new Set();
+  for (const x of all) { const k = norm(x.name); if (!seen.has(k)) { seen.add(k); recent.push(x); } if (recent.length >= 8) break; }
+  const yd = iso(addDays(parse(sel), -1));
+  const yItems = (await dayMeals(yd)).filter(x => x.meal === meal);
+
+  /* --- main view --- */
+  function mainView(q = '') {
+    sheet.innerHTML = `<div class="sheet-box">${head(mealLabel)}
+      <input class="field" id="fq" placeholder="Найти: гречка, салат, борщ…" value="${esc(q)}" autocomplete="off" enterkeyhint="search">
+      <div id="fbody"></div>
     </div>`;
+    wire();
     const inp = sheet.querySelector('#fq');
-    inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
-    inp.oninput = () => results(inp.value);   // only the list changes, so the keyboard stays open
-    sheet.querySelector('[data-close]').onclick = close;
-    sheet.querySelector('[data-own]').onclick = () => ownView(inp.value);
-    results(q);
+    inp.oninput = () => body(inp.value);   // only the lower part changes, so the keyboard stays open
+    body(q);
   }
-  function results(q) {
-    const nq = norm(q.trim());
-    let found;
-    if (!nq) found = mine;
-    else {
+  function body(q) {
+    const box = sheet.querySelector('#fbody'), nq = norm(q.trim());
+    if (nq) {
       const starts = [], has = [];
       [...mine, ...FOODS].forEach(f => { const n = norm(f.n); if (n.startsWith(nq) || n.includes(' ' + nq)) starts.push(f); else if (n.includes(nq)) has.push(f); });
-      found = [...starts, ...has].slice(0, 40);
+      const found = [...starts, ...has].slice(0, 40);
+      box.innerHTML = `<div class="results">${found.map((f, i) => `<button class="res" data-i="${i}">
+          <span>${esc(f.n)}<small>${esc(f.c)} · ${esc(f.u)} ≈ ${num(f.g)} г</small></span><b>${f.a ? '≈ ' : ''}${num(f.g * f.k / 100)}<small> ккал</small></b></button>`).join('')
+        || '<p class="hint" style="text-align:center;padding:14px 0">Ничего не нашлось — соберите своё блюдо ниже</p>'}</div>
+        ${ownButtons()}`;
+      box.querySelectorAll('[data-i]').forEach(b => b.onclick = () => portionView(found[+b.dataset.i], { back: () => mainView(q) }));
+      bindOwn(box, q);
+      return;
     }
-    const box = sheet.querySelector('#results');
-    box.innerHTML = found.map((f, i) => `<button class="res" data-i="${i}">
-        <span>${esc(f.n)}<small>${esc(f.c)}</small></span><b>${f.a ? '≈ ' : ''}${f.k}<small> ккал/100 г</small></b></button>`).join('')
-      || (nq ? '<p class="hint" style="text-align:center;padding:14px 0">Ничего не нашлось — добавьте своё ниже</p>'
-             : `<p class="hint" style="padding:10px 2px">Начните вводить название. В справочнике ${FOODS.length} продуктов и блюд.</p>`);
-    box.querySelectorAll('[data-i]').forEach(b => b.onclick = () => gramsView(found[+b.dataset.i], q));
-  }
-
-  function gramsView(f, q) {
-    sheet.innerHTML = `<div class="sheet-box">
-      <div class="sheet-h"><button class="back" data-back>${svg('back', 2)}Назад</button><button class="icon-btn" data-close aria-label="Закрыть">${svg('x', 2)}</button></div>
-      <h2 class="sheet-title">${esc(f.n)}</h2>
-      <p class="hint">${f.a ? '≈ ' : ''}${f.k} ккал на 100 г${f.my ? ' · мой продукт' : ''}</p>
-      <label class="lbl">Сколько граммов?<input class="field" id="g" type="number" inputmode="decimal" min="1" max="5000" value="100"></label>
-      <div class="chips">${[50, 100, 150, 200, 250, 300].map(g => `<button class="chip" data-g="${g}">${g} г</button>`).join('')}</div>
-      <div class="kcal-live" id="live"></div>
-      <button class="btn wide" id="ok">Добавить в «${mealLabel.toLowerCase()}»</button>
-      ${f.my ? '<button class="link-del" id="forget">Убрать из «Моих продуктов»</button>' : ''}
-    </div>`;
-    const g = sheet.querySelector('#g'), live = sheet.querySelector('#live');
-    const calc = () => { const v = parseFloat(String(g.value).replace(',', '.')) || 0; live.textContent = (f.a ? '≈ ' : '') + num(v * f.k / 100) + ' ккал'; return v; };
-    calc(); g.oninput = calc; g.select();
-    sheet.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { g.value = b.dataset.g; calc(); });
-    sheet.querySelector('[data-back]').onclick = () => searchView(q);
-    sheet.querySelector('[data-close]').onclick = close;
-    sheet.querySelector('#ok').onclick = async () => {
-      const v = calc(); if (!(v > 0)) { g.focus(); return; }
-      await DB.put('meals', { date: sel, meal, name: f.n, grams: v, kcal100: f.k, kcal: Math.round(v * f.k / 100), approx: !!f.a, createdAt: Date.now() });
-      close(); done(); toast('Добавлено');
+    const yk = sumKcal(yItems);
+    box.innerHTML = `
+      <div class="sec-t">Быстро, без подсчёта</div>
+      <div class="quick">${QUICK.map(([l, qi]) => `<button class="qbtn" data-q="${qi}"><b>${l}</b><small>≈ ${num(goals.quick[qi])} ккал</small></button>`).join('')}</div>
+      ${yItems.length ? `<button class="repeat" id="repeat">${svg('today')}<span>Повторить вчерашний ${mealAcc}<small>${yItems.map(x => esc(x.name)).join(', ')}</small></span><b>≈ ${num(yk)}</b></button>` : ''}
+      ${recent.length ? `<div class="sec-t">Недавнее</div><div class="results">${recent.map((x, i) => `<button class="res" data-r="${i}">
+          <span>${esc(x.name)}<small>${esc(x.label || '')}</small></span><b>${x.approx ? '≈ ' : ''}${num(x.kcal)}<small> ккал</small></b></button>`).join('')}</div>` : ''}
+      ${ownButtons()}
+      <p class="hint" style="margin-top:12px">Калорийность — по базе USDA FoodData Central. «≈» — примерно: рецепты и порции бывают разные.</p>`;
+    box.querySelectorAll('[data-q]').forEach(b => b.onclick = async () => {
+      const qi = +b.dataset.q;
+      await addMeal(meal, { name: quickName(qi, meal), grams: 0, kcal: goals.quick[qi], approx: true, quick: true, label: 'быстрая отметка' });
+      finish();
+    });
+    const rp = box.querySelector('#repeat');
+    if (rp) rp.onclick = async () => {
+      for (const x of yItems) await addMeal(meal, { name: x.name, grams: x.grams, kcal100: x.kcal100, kcal: x.kcal, approx: x.approx, quick: x.quick, label: x.label, ref: x.ref });
+      finish('Повторили вчерашний ' + mealAcc);
     };
-    const fg = sheet.querySelector('#forget');
-    if (fg) fg.onclick = async () => { await DB.remove('myfoods', f.my); close(); toast('Убрано из «Моих продуктов»'); };
+    box.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { const x = recent[+b.dataset.r]; portionView(x.ref, { back: () => mainView(), preset: x.amount }); });
+    bindOwn(box, '');
+  }
+  const ownButtons = () => `<div class="own-btns">
+      <button class="btn-ghost" data-dish>+ Моё блюдо<small>собрать из продуктов</small></button>
+      <button class="btn-ghost" data-pack>+ С упаковки<small>ккал на 100 г</small></button></div>`;
+  function bindOwn(box, q) {
+    box.querySelector('[data-dish]').onclick = () => dishView({ n: '', items: [], serv: 1 }, () => mainView(q));
+    box.querySelector('[data-pack]').onclick = () => packView(q, () => mainView(q));
   }
 
-  function ownView(q) {
-    sheet.innerHTML = `<div class="sheet-box">
-      <div class="sheet-h"><button class="back" data-back>${svg('back', 2)}Назад</button><button class="icon-btn" data-close aria-label="Закрыть">${svg('x', 2)}</button></div>
-      <h2 class="sheet-title">Своё блюдо</h2>
-      <label class="lbl">Название<input class="field" id="on" maxlength="60" value="${esc(q.trim())}" placeholder="Например, сырники"></label>
-      <label class="lbl">Калорий на 100 г<input class="field" id="ok100" type="number" inputmode="decimal" min="0" max="1000" placeholder="Смотрите на упаковке"></label>
-      <label class="lbl">Сколько граммов съели<input class="field" id="og" type="number" inputmode="decimal" min="1" max="5000" value="100"></label>
-      <label class="check"><input type="checkbox" id="save" checked> Сохранить в «Мои продукты»</label>
-      <button class="btn wide" id="ok">Добавить в «${mealLabel.toLowerCase()}»</button>
+  /* --- portion: pieces (1, 2, 3…) or small / normal / large; grams optional --- */
+  function portionView(f, { back, preset, pick }) {
+    let qty = preset && preset.qty || 1, size = preset && preset.size != null ? preset.size : 1, grams = preset && preset.grams || null;
+    const calc = () => {
+      const g = grams != null ? grams : f.cnt ? qty * f.g : SIZES[size][1] * f.g;
+      const label = grams != null ? num(g) + ' г' : f.cnt ? fmtQty(qty) + ' ' + f.u + ' · ' + num(g) + ' г' : SIZES[size][0].toLowerCase() + ' ' + f.u + ' · ' + num(g) + ' г';
+      return { g, kcal: Math.round(g * f.k / 100), label, amount: grams != null ? { grams } : f.cnt ? { qty } : { size } };
+    };
+    function draw() {
+      const r = calc();
+      sheet.innerHTML = `<div class="sheet-box">${head(esc(f.n), back)}
+        <p class="hint">${f.a ? '≈ ' : ''}${f.k} ккал на 100 г${f.my ? ' · ' + esc(f.c || 'моё') : ''}</p>
+        ${grams != null ? `<label class="lbl">Граммы<input class="field" id="gr" type="number" inputmode="decimal" min="1" max="5000" value="${grams}"></label>
+            <button class="link" id="to-por">Выбрать порцией</button>`
+          : f.cnt ? `<div class="stepper"><button class="round" data-st="-1" aria-label="Меньше">−</button>
+              <div><b>${fmtQty(qty)}</b><small>${esc(f.u)}</small></div>
+              <button class="round plus" data-st="1" aria-label="Больше">+</button></div>
+              <p class="hint" style="text-align:center">1 ${esc(f.u)} ≈ ${num(f.g)} г</p>`
+          : `<div class="sizes">${SIZES.map(([l, m], i) => `<button class="size${i === size ? ' on' : ''}" data-sz="${i}"><b>${l}</b><small>${esc(f.u)} ≈ ${num(m * f.g)} г</small><span>${f.a ? '≈ ' : ''}${num(m * f.g * f.k / 100)} ккал</span></button>`).join('')}</div>`}
+        ${grams == null ? '<button class="link" id="to-gr">Указать в граммах</button>' : ''}
+        <div class="kcal-live">${f.a ? '≈ ' : ''}${num(r.kcal)} ккал</div>
+        <button class="btn wide" id="ok">${pick ? 'Добавить в блюдо' : 'Добавить в «' + mealAcc + '»'}</button>
+        ${f.my && !pick ? '<button class="link-del" id="forget">Убрать из моих</button>' : ''}
+      </div>`;
+      wire(back);
+      sheet.querySelectorAll('[data-st]').forEach(b => b.onclick = () => { qty = Math.max(0.5, qty + 0.5 * +b.dataset.st); draw(); });
+      sheet.querySelectorAll('[data-sz]').forEach(b => b.onclick = () => { size = +b.dataset.sz; draw(); });
+      const tg = sheet.querySelector('#to-gr'); if (tg) tg.onclick = () => { grams = Math.round(calc().g); draw(); sheet.querySelector('#gr').select(); };
+      const tp = sheet.querySelector('#to-por'); if (tp) tp.onclick = () => { grams = null; draw(); };
+      const gi = sheet.querySelector('#gr');
+      if (gi) gi.oninput = () => { grams = parseFloat(gi.value.replace(',', '.')) || 0; sheet.querySelector('.kcal-live').textContent = (f.a ? '≈ ' : '') + num(grams * f.k / 100) + ' ккал'; };
+      sheet.querySelector('#ok').onclick = async () => {
+        const r2 = calc(); if (!(r2.g > 0)) return;
+        const ref = { n: f.n, k: f.k, u: f.u, g: f.g, cnt: f.cnt, a: f.a, my: f.my, c: f.c };
+        if (pick) return pick({ name: f.n, grams: r2.g, kcal: r2.kcal, label: r2.label, approx: !!f.a });
+        await addMeal(meal, { name: f.n, grams: r2.g, kcal100: f.k, kcal: r2.kcal, approx: !!f.a, label: r2.label, ref, amount: r2.amount });
+        finish();
+      };
+      const fg = sheet.querySelector('#forget');
+      if (fg) fg.onclick = async () => { await DB.remove('myfoods', f.my); mine = await myList(); toast('Убрано из моих'); back(); };
+    }
+    draw();
+  }
+
+  /* --- product from a package: kcal per 100 g and the usual portion --- */
+  function packView(q, back) {
+    sheet.innerHTML = `<div class="sheet-box">${head('С упаковки', back)}
+      <label class="lbl">Название<input class="field" id="on" maxlength="60" value="${esc(q.trim())}" placeholder="Например, йогурт «Мой»"></label>
+      <label class="lbl">Калорий на 100 г (на упаковке)<input class="field" id="ok100" type="number" inputmode="decimal" min="0" max="1000"></label>
+      <label class="lbl">Обычная порция, г<input class="field" id="og" type="number" inputmode="decimal" min="1" max="5000" value="100"></label>
+      <button class="btn wide" id="ok" style="margin-top:18px">Сохранить и выбрать порцию</button>
     </div>`;
-    sheet.querySelector('[data-back]').onclick = () => searchView(q);
-    sheet.querySelector('[data-close]').onclick = close;
+    wire(back);
     const n = sheet.querySelector('#on'); n.focus();
     sheet.querySelector('#ok').onclick = async () => {
-      const name = n.value.trim();
-      const k = parseFloat(sheet.querySelector('#ok100').value.replace(',', '.'));
-      const g = parseFloat(sheet.querySelector('#og').value.replace(',', '.'));
+      const name = n.value.trim(), k = parseFloat(sheet.querySelector('#ok100').value.replace(',', '.')), g = parseFloat(sheet.querySelector('#og').value.replace(',', '.'));
       if (!name) return n.focus();
       if (!(k >= 0)) return sheet.querySelector('#ok100').focus();
       if (!(g > 0)) return sheet.querySelector('#og').focus();
-      if (sheet.querySelector('#save').checked && !mine.some(m => norm(m.n) === norm(name))) await DB.put('myfoods', { n: name, k: Math.round(k) });
-      await DB.put('meals', { date: sel, meal, name, grams: g, kcal100: Math.round(k), kcal: Math.round(g * k / 100), approx: false, createdAt: Date.now() });
-      close(); done(); toast('Добавлено');
+      const rec = await DB.put('myfoods', { n: name, k: Math.round(k), u: 'порция', g: Math.round(g) });
+      mine = await myList();
+      portionView({ n: name, k: Math.round(k), u: 'порция', g: Math.round(g), c: 'Мои продукты', my: rec.id }, { back });
     };
   }
 
-  searchView();
+  /* --- my dish: built once from products, then chosen in one tap --- */
+  function dishView(dish, back) {
+    const tg = dish.items.reduce((s, x) => s + x.grams, 0), tk = dish.items.reduce((s, x) => s + x.kcal, 0);
+    sheet.innerHTML = `<div class="sheet-box">${head('Моё блюдо', back)}
+      <p class="hint">Соберите один раз — например, ваш салат или суп. Потом он будет в поиске и выбирается одним нажатием.</p>
+      <label class="lbl">Название<input class="field" id="dn" maxlength="60" value="${esc(dish.n)}" placeholder="Например, винегрет"></label>
+      <div class="sec-t">Из чего</div>
+      ${dish.items.length ? `<div class="results">${dish.items.map((x, i) => `<div class="res"><span>${esc(x.name)}<small>${esc(x.label)}</small></span>
+          <b>${x.approx ? '≈ ' : ''}${num(x.kcal)}</b><button class="del" data-di="${i}" aria-label="Убрать">${svg('x', 2)}</button></div>`).join('')}</div>`
+        : '<p class="hint">Пока пусто. Добавьте продукты: помидоры, огурцы, ложку масла…</p>'}
+      <button class="btn-ghost wide" id="dadd" style="margin-top:10px">+ Добавить продукт</button>
+      ${dish.items.length ? `<div class="stepper small"><button class="round" data-sv="-1">−</button><div><b>${dish.serv}</b><small>${dish.serv === 1 ? 'порция' : dish.serv < 5 ? 'порции' : 'порций'} получилось</small></div><button class="round plus" data-sv="1">+</button></div>
+        <p class="hint" style="text-align:center">Всего ≈ ${num(tg)} г · ≈ ${num(tk)} ккал. Одна порция ≈ ${num(tg / dish.serv)} г · ≈ ${num(tk / dish.serv)} ккал</p>` : ''}
+      <button class="btn wide" id="dsave" style="margin-top:16px" ${dish.items.length ? '' : 'disabled'}>Сохранить и добавить в «${mealAcc}»</button>
+    </div>`;
+    wire(back);
+    const dn = sheet.querySelector('#dn'); dn.oninput = () => dish.n = dn.value;
+    if (!dish.n) dn.focus();
+    sheet.querySelectorAll('[data-di]').forEach(b => b.onclick = () => { dish.items.splice(+b.dataset.di, 1); dishView(dish, back); });
+    sheet.querySelectorAll('[data-sv]').forEach(b => b.onclick = () => { dish.serv = Math.max(1, dish.serv + +b.dataset.sv); dishView(dish, back); });
+    sheet.querySelector('#dadd').onclick = () => pickProduct(dish, back);
+    sheet.querySelector('#dsave').onclick = async () => {
+      const name = dn.value.trim(); if (!name) return dn.focus();
+      const g1 = Math.round(tg / dish.serv), k100 = Math.round(tk / tg * 100);
+      const rec = await DB.put('myfoods', { n: name, k: k100, u: 'порция', g: g1, dish: true, items: dish.items });
+      const ref = { n: name, k: k100, u: 'порция', g: g1, my: rec.id, c: 'Мои блюда' };
+      await addMeal(meal, { name, grams: g1, kcal100: k100, kcal: Math.round(tk / dish.serv), approx: dish.items.some(x => x.approx), label: 'обычная порция · ' + num(g1) + ' г', ref, amount: { size: 1 } });
+      finish('Блюдо сохранено и добавлено');
+    };
+  }
+  function pickProduct(dish, back) {
+    sheet.innerHTML = `<div class="sheet-box">${head('Добавить в блюдо', () => dishView(dish, back))}
+      <input class="field" id="pq" placeholder="Найти продукт…" autocomplete="off"><div class="results" id="pres"></div></div>`;
+    wire(() => dishView(dish, back));
+    const inp = sheet.querySelector('#pq'); inp.focus();
+    const list = () => {
+      const nq = norm(inp.value.trim()); if (!nq) { sheet.querySelector('#pres').innerHTML = ''; return; }
+      const found = FOODS.filter(f => norm(f.n).includes(nq)).slice(0, 30);
+      const box = sheet.querySelector('#pres');
+      box.innerHTML = found.map((f, i) => `<button class="res" data-i="${i}"><span>${esc(f.n)}<small>${esc(f.u)} ≈ ${num(f.g)} г</small></span><b>${f.k}<small> ккал/100 г</small></b></button>`).join('')
+        || '<p class="hint" style="text-align:center;padding:14px 0">Ничего не нашлось</p>';
+      box.querySelectorAll('[data-i]').forEach(b => b.onclick = () => portionView(found[+b.dataset.i], {
+        back: () => pickProduct(dish, back), pick: item => { dish.items.push(item); dishView(dish, back); } }));
+    };
+    inp.oninput = list;
+  }
+
+  mainView();
 }
 
 async function screenCare() {
@@ -806,6 +909,9 @@ function screenSettings() {
       <label class="row">Сон, часов<select id="g-sleep">${opts([6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10], goals.sleep, v => String(v).replace('.', ','))}</select></label>
       <label class="row">Вода, стаканов в день<select id="g-water">${opts([4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16], goals.water)}</select></label>
       <label class="row">Объём стакана<select id="g-glass">${opts([150, 200, 250, 300, 330, 400, 500], goals.glass, v => v + ' мл')}</select></label>
+      <label class="row">Быстрая отметка «Лёгкий», ккал<select id="q0">${opts([150, 200, 250, 300, 350, 400], goals.quick[0])}</select></label>
+      <label class="row">«Обычный», ккал<select id="q1">${opts([300, 400, 450, 500, 550, 600, 700], goals.quick[1])}</select></label>
+      <label class="row">«Плотный», ккал<select id="q2">${opts([600, 700, 800, 900, 1000, 1200], goals.quick[2])}</select></label>
       <label class="row">Калорий в день<select id="g-kcal">${opts([1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 2000, 2100, 2200, 2300, 2400, 2500, 2700, 3000, 3500], goals.kcal, v => num(v))}</select></label>
     </div>
     <div class="card"><div class="label">Установка</div>${installHint()}</div>
@@ -818,6 +924,9 @@ function screenSettings() {
     const v = view.querySelector('#name').value.trim(); if (!v) return;
     name = v; await DB.setSetting('name', v); toast('Сохранено');
   };
+  [0, 1, 2].forEach(i => view.querySelector('#q' + i).onchange = async e => {
+    goals.quick = goals.quick.slice(); goals.quick[i] = +e.target.value; await DB.setSetting('goals', goals); toast('Сохранено');
+  });
   view.querySelectorAll('[data-bgk]').forEach(b => b.onclick = async () => {
     applyBg(b.dataset.bgk); await DB.setSetting('bg', b.dataset.bgk);
     view.querySelectorAll('[data-bgk]').forEach(x => x.classList.toggle('on', x === b));
@@ -893,6 +1002,6 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 
 migrateSleep().catch(() => {}).then(() => Promise.all([DB.getSetting('name', ''), DB.getSetting('goals', null), DB.getSetting('bg', 'night'), DB.getSetting('spheres', null)]).then(([n, g, bg, sp]) => {
   if (sp && sp.length === 8) sphereNames = sp;
-  name = n; if (g) goals = Object.assign(goals, g); applyBg(bg); route();
+  name = n; if (g) goals = Object.assign(goals, g); if (!Array.isArray(goals.quick)) goals.quick = [300, 500, 800]; applyBg(bg); route();
 }));
 })();
