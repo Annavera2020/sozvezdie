@@ -461,9 +461,12 @@ body.locked{overflow:hidden}
 .add-book.busy{opacity:.6;pointer-events:none}
 .shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:16px}
 .book{cursor:pointer;display:flex;flex-direction:column;gap:6px}
-.book-cover{aspect-ratio:3/4;border-radius:12px;overflow:hidden;background:var(--glass);border:1px solid var(--line);box-shadow:0 8px 24px var(--shadow);display:grid;place-items:center;color:var(--gold)}
+.book-cover{position:relative;aspect-ratio:3/4;border-radius:12px;overflow:hidden;background:var(--glass);border:1px solid var(--line);box-shadow:0 8px 24px var(--shadow);display:grid;place-items:center;color:var(--gold)}
 .book-cover img{width:100%;height:100%;object-fit:cover;background:#fff}
 .book-cover svg{width:46px;height:46px}
+.book-more{position:absolute;top:7px;right:7px;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;
+  background:rgba(20,22,48,.62);border:1px solid rgba(255,255,255,.35);cursor:pointer;backdrop-filter:blur(4px)}
+.book-cover .book-more svg{width:18px;height:18px;stroke:#fff;fill:none}
 .book b{font-size:14.5px;font-weight:600;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-top:4px}
 .book small{font-size:12px;color:var(--muted)}
 .reader{position:fixed;inset:0;display:flex;flex-direction:column;padding:calc(10px + env(safe-area-inset-top)) 10px calc(10px + env(safe-area-inset-bottom));gap:8px;z-index:3}

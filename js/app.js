@@ -1272,7 +1272,7 @@ async function screenLibrary() {
   for (const b of books) {
     const u = await imgUrl('book-' + b.id), pct = Math.round(b.page / b.pages * 100);
     cards += `<div class="book" data-book="${b.id}" role="button" tabindex="0">
-      <div class="book-cover">${u ? `<img src="${u}" alt="">` : BOOK}</div>
+      <div class="book-cover">${u ? `<img src="${u}" alt="">` : BOOK}<button class="book-more" data-bmenu="${b.id}" aria-label="Меню книги">${svg('more')}</button></div>
       <b>${esc(b.title)}</b>
       <div class="bar"><i style="width:${pct}%"></i></div>
       <small>стр. ${b.page} из ${b.pages} · ${pct}%</small></div>`;
@@ -1287,6 +1287,11 @@ async function screenLibrary() {
   view.querySelector('.back').onclick = () => location.hash = '#/more';
   view.querySelector('#bf').onchange = async e => { const lbl = view.querySelector('.add-book'); lbl.classList.add('busy'); await addBook(e.target.files[0]); screenLibrary(); };
   view.querySelectorAll('[data-book]').forEach(b => b.onclick = () => location.hash = '#/book/' + b.dataset.book);
+  view.querySelectorAll('[data-bmenu]').forEach(btn => btn.onclick = e => {
+    e.stopPropagation();
+    const book = books.find(x => x.id === btn.dataset.bmenu); if (!book) return;
+    bookMenu(book, async n => { book.page = n; await DB.put('books', book); location.hash = '#/book/' + book.id; }, screenLibrary);
+  });
 }
 
 let readNight = false;
@@ -1359,7 +1364,7 @@ async function screenBook(id) {
   render();
 }
 
-function bookMenu(book, go) {
+function bookMenu(book, go, onShelf) {
   const sheet = document.createElement('div');
   sheet.className = 'sheet';
   document.body.appendChild(sheet); document.body.classList.add('locked');
@@ -1370,7 +1375,7 @@ function bookMenu(book, go) {
     <div class="sheet-h"><h2>Книга</h2><button class="icon-btn" data-close aria-label="Закрыть">${svg('x', 2)}</button></div>
     <div class="sec-t" style="margin-top:0">Закладки</div>
     ${bm.length ? `<div class="results">${bm.map(n => `<button class="res" data-go="${n}"><span>Страница ${n}</span><b>›</b></button>`).join('')}</div>`
-      : '<p class="hint">Пока нет. Нажмите на значок закладки вверху, чтобы отметить страницу.</p>'}
+      : `<p class="hint">Пока нет. ${onShelf ? 'Откройте книгу и нажмите' : 'Нажмите'} на значок закладки вверху, чтобы отметить страницу.</p>`}
     <label class="lbl">Название<input class="field" id="btitle" maxlength="80" value="${esc(book.title)}"></label>
     <button class="btn wide" id="bsave" style="margin-top:12px">Сохранить название</button>
     <p class="hint" style="margin-top:14px">${book.pages} ${pagesWord(book.pages)} · ${(book.size / 1048576).toFixed(1).replace('.', ',')} МБ на устройстве</p>
@@ -1381,12 +1386,14 @@ function bookMenu(book, go) {
   sheet.querySelector('#bsave').onclick = async () => {
     const t = sheet.querySelector('#btitle').value.trim(); if (!t) return;
     book.title = t; await DB.put('books', book); close(); toast('Сохранено');
+    if (onShelf) return onShelf();
     const el = view.querySelector('.rtitle'); if (el) el.textContent = t;
   };
   sheet.querySelector('#bdel').onclick = async () => {
     if (!confirm('Удалить книгу «' + book.title + '» с этого устройства?')) return;
     await DB.remove('bookfiles', book.id); await DB.remove('images', 'book-' + book.id); await DB.remove('books', book.id);
-    close(); location.hash = '#/library'; toast('Книга удалена');
+    close(); toast('Книга удалена');
+    if (onShelf) onShelf(); else location.hash = '#/library';
   };
 }
 
