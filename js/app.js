@@ -175,6 +175,37 @@ async function migrateSleep() {
   await DB.setSetting('sleepModel', 2);
 }
 
+// arc gauge with ticks: fills up to the hours slept, a gold notch marks the goal
+function sleepArc(m, goal, n) {
+  const W = 280, H = 190, cx = 140, cy = 150, r = 108, a0 = 205, a1 = -25;   // degrees, clockwise sweep from left to right
+  const max = Math.max(goal * 1.25, m || 0);
+  const ang = v => a0 - (a0 - a1) * Math.min(1, v / max);
+  const pt = (deg, rr) => [cx + rr * Math.cos(deg * Math.PI / 180), cy - rr * Math.sin(deg * Math.PI / 180)];
+  const arc = (from, to, rr) => { const [x0, y0] = pt(from, rr), [x1, y1] = pt(to, rr); const large = from - to > 180 ? 1 : 0; return `M${x0.toFixed(1)} ${y0.toFixed(1)} A${rr} ${rr} 0 ${large} 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`; };
+  let ticks = '';
+  for (let i = 0; i <= 40; i++) {
+    const d = a0 - (a0 - a1) * i / 40, big = i % 5 === 0;
+    const [x0, y0] = pt(d, r + 13), [x1, y1] = pt(d, r + (big ? 22 : 18));
+    ticks += `<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" class="tick${big ? ' big' : ''}"/>`;
+  }
+  const g = ang(goal), [gx0, gy0] = pt(g, r - 12), [gx1, gy1] = pt(g, r + 24);
+  const reached = m != null && m >= goal;
+  const fill = m == null ? '' : `<path d="${arc(a0, ang(m), r)}" class="arc-fill${reached ? ' ok' : ''}"/>`;
+  const [kx, ky] = m == null ? [0, 0] : pt(ang(m), r);
+  return `<div class="gauge"><svg viewBox="0 0 ${W} ${H}">
+      <defs><linearGradient id="arcg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" class="s1"/><stop offset="1" class="s2"/></linearGradient></defs>
+      ${ticks}
+      <path d="${arc(a0, a1, r)}" class="arc-track"/>
+      ${fill}
+      <line x1="${gx0.toFixed(1)}" y1="${gy0.toFixed(1)}" x2="${gx1.toFixed(1)}" y2="${gy1.toFixed(1)}" class="goal-mark"/>
+      ${m == null ? '' : `<circle cx="${kx.toFixed(1)}" cy="${ky.toFixed(1)}" r="9" class="knob"/>`}
+    </svg>
+    <div class="gauge-c"><b>${m == null ? '—' : fmtDur(m)}</b><small>${n.bed && n.wake ? n.bed + ' – ' + n.wake : 'цель ' + String(goals.sleep).replace('.', ',') + ' ч'}</small></div>
+    <span class="g-ico moon">${svg('moon')}</span><span class="g-ico sun">${svg('sun')}</span>
+    ${reached ? '<span class="g-ok">Цель ✦</span>' : ''}
+  </div>`;
+}
+
 async function sleepCard() {
   const rec = await getSleep(sel);
   const n = await nightOf(sel), m = n.mins, goal = goals.sleep * 60;
@@ -196,11 +227,8 @@ async function sleepCard() {
   }
   return `<div class="card" id="sleep-card">
     <div class="card-h"><h2>Сон</h2><span class="date">Цель ${String(goals.sleep).replace('.', ',')} ч</span></div>
-    <p class="hint" style="margin-top:2px">Ночь на ${human(parse(sel))}${n.bed && n.wake ? ' · ' + n.bed + ' → ' + n.wake : ''}</p>
-    <div class="sleep-big">${m == null ? '—' : fmtDur(m)}</div>
-    <div class="night"><span class="ico">${svg('moon')}</span>
-      <div class="track"><i style="width:${pct}%"></i>${m == null ? '' : `<b style="left:${pct}%"></b>`}</div>
-      <span class="ico sun">${svg('sun')}</span></div>
+    <p class="hint" style="margin-top:2px">Ночь на ${human(parse(sel))}</p>
+    ${sleepArc(m, goal, n)}
     <div class="times">
       <label>Подъём<input type="time" id="wake" value="${rec && !rec.deleted ? rec.wake || '' : ''}"></label>
       <label>Отбой вечером<input type="time" id="bed" value="${rec && !rec.deleted ? rec.bed || '' : ''}"></label>
