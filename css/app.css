@@ -252,6 +252,37 @@ body.locked{overflow:hidden}
 .pick-btns .link-del{margin:0}
 .btn:disabled{opacity:.6}
 
+/* wheel of life */
+.month-nav{display:flex;align-items:center;justify-content:space-between;margin:20px 0 14px}
+.month-nav span{font-family:var(--serif);font-size:22px;font-weight:600;color:var(--gold-soft)}
+.arrow:disabled{opacity:.3}
+.wheel-card{padding:14px 10px 16px}
+.wheel-wrap{position:relative;width:100%;max-width:380px;margin:0 auto;aspect-ratio:1}
+.wheel{position:absolute;left:13%;top:13%;width:74%;height:74%}
+.ray-bg{stroke:var(--track)}
+.ray{stroke:var(--gold)}
+.ray-dot{fill:var(--sheet-bg);stroke:var(--gold);stroke-width:2}
+.ray-num{font:700 12px var(--sans);fill:var(--gold-soft);text-anchor:middle}
+.ray-core{fill:var(--gold-soft)}
+.wheel-avg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;pointer-events:none;
+  background:var(--sheet-bg);border:1px solid var(--line);border-radius:50%;width:62px;height:62px;display:flex;flex-direction:column;justify-content:center}
+.wheel-avg b{font-size:20px;font-weight:700;line-height:1}
+.wheel-avg small{font-size:10px;color:var(--muted);margin-top:2px}
+.wl{position:absolute;transform:translate(-50%,-50%);font-size:11.5px;font-weight:600;color:var(--muted);white-space:nowrap}
+.sphere{padding:12px 0;border-bottom:1px solid var(--line-soft)}
+.sphere:last-child{border-bottom:0}
+.sphere-h{display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:15px}
+.sphere-h b{margin-left:auto;font-size:16px;color:var(--gold-soft);min-width:22px;text-align:right}
+.trend{font-size:12px;font-weight:700;padding:2px 7px;border-radius:10px}
+.trend.up{color:#3c9a6b;background:rgba(60,154,107,.14)}
+.trend.down{color:#c4605a;background:rgba(196,96,90,.14)}
+.sdots{display:grid;grid-template-columns:repeat(10,1fr);gap:6px}
+.sdot{aspect-ratio:1;max-height:28px;border-radius:50%;border:1.5px solid var(--chk-line);transition:.15s}
+.sdot.on{background:var(--gold);border-color:var(--gold)}
+.sdot:active{transform:scale(.85)}
+.bal-mini{display:flex;align-items:center;gap:10px}
+.wheel-mini{width:52px;height:52px;flex:none}
+
 /* celebration */
 .celebrate{align-items:center;padding:20px}
 .cele-box{position:relative;overflow:hidden;width:100%;max-width:380px;text-align:center;padding:34px 24px 24px;border-radius:26px;

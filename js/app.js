@@ -377,6 +377,8 @@ async function screenHome() {
   const waterMini = `<div class="big">${wn ? liters(wn) : '—'}</div>
        <div class="mini-drops">${miniDrops}</div>
        <div class="small">${wn} из ${goals.water} ${glassesWord(goals.water)}</div>`;
+  const bsc = await getScores(monthKey(new Date())), bavg = avgOf(bsc);
+  const balMini = `<div class="bal-mini">${starSvg(bsc, false)}<div><div class="big">${bavg == null ? '—' : fmt1(bavg)}</div><div class="small">${bavg == null ? 'Оценить месяц' : 'из 10'}</div></div></div>`;
   const kc = sumKcal(await dayMeals(sel));
   const foodMini = `<div class="big">${kc ? num(kc) : '—'}</div>
        <div class="bar" style="margin:12px 0 0"><i style="width:${Math.min(100, Math.round(kc / goals.kcal * 100))}%"></i></div>
@@ -392,7 +394,7 @@ async function screenHome() {
         <button class="card mini" data-href="#/care"><h3>Сон</h3>${sleepMini}</button>
         <button class="card mini" data-href="#/care"><h3>Вода</h3>${waterMini}</button>
         <button class="card mini" data-href="#/care"><h3>Питание</h3>${foodMini}</button>
-        <button class="card mini" data-href="#/balance"><h3>Баланс</h3><div class="big">—</div><div class="small">Скоро</div></button>
+        <button class="card mini" data-href="#/balance"><h3>Баланс</h3>${balMini}</button>
       </div>
     </div></section>`;
   bindWeek(screenHome); bindDayCard(screenHome);
@@ -637,6 +639,107 @@ async function openGoalSheet(g) {
   };
 }
 
+/* ---------- wheel of life (balance) ---------- */
+const SPHERE_KEYS = ['health', 'family', 'friends', 'rest', 'creativity', 'growth', 'work', 'money'];
+const SPHERE_DEF = ['Здоровье', 'Семья', 'Друзья', 'Отдых', 'Творчество', 'Развитие', 'Работа', 'Финансы'];
+let sphereNames = SPHERE_DEF.slice();
+const MON_IN = ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'];
+const monthKey = d => d.getFullYear() + '-' + pad(d.getMonth() + 1);
+const monthOf = k => { const [y, m] = k.split('-').map(Number); return new Date(y, m - 1, 1); };
+const shiftMonth = (k, n) => { const d = monthOf(k); d.setMonth(d.getMonth() + n); return monthKey(d); };
+let balMonth = monthKey(new Date());
+async function getScores(k) { const r = await DB.get('balance', 'balance-' + k); return r && !r.deleted ? r.scores || {} : {}; }
+function avgOf(sc) { const v = SPHERE_KEYS.map(k => sc[k]).filter(Boolean); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; }
+const fmt1 = x => x.toFixed(1).replace('.', ',');
+
+// star of rays: each sphere is a ray, longer = higher score
+function starSvg(sc, big) {
+  const S = big ? 300 : 60, c = S / 2, r0 = big ? 22 : 5, step = big ? 9.6 : 2.3;
+  let s = '';
+  SPHERE_KEYS.forEach((k, i) => {
+    const a = -Math.PI / 2 + i * Math.PI / 4, v = sc[k] || 0;
+    const full = r0 + 10 * step, r = r0 + v * step;
+    s += `<line x1="${c + r0 * Math.cos(a)}" y1="${c + r0 * Math.sin(a)}" x2="${c + full * Math.cos(a)}" y2="${c + full * Math.sin(a)}" class="ray-bg" stroke-width="${big ? 10 : 3}" stroke-linecap="round"/>`;
+    if (v) s += `<line x1="${c + r0 * Math.cos(a)}" y1="${c + r0 * Math.sin(a)}" x2="${c + r * Math.cos(a)}" y2="${c + r * Math.sin(a)}" class="ray" stroke-width="${big ? 10 : 3}" stroke-linecap="round"/>`;
+    if (big && v) s += `<circle cx="${c + r * Math.cos(a)}" cy="${c + r * Math.sin(a)}" r="11" class="ray-dot"/><text x="${c + r * Math.cos(a)}" y="${c + r * Math.sin(a) + 4}" class="ray-num">${v}</text>`;
+  });
+  return `<svg viewBox="0 0 ${S} ${S}" class="${big ? 'wheel' : 'wheel-mini'}">${s}<circle cx="${c}" cy="${c}" r="${big ? 17 : 4}" class="ray-core"/></svg>`;
+}
+
+async function screenBalance() {
+  chrome(true, 'more');
+  const y = window.scrollY;
+  const cur = monthKey(new Date());
+  const sc = await getScores(balMonth), prev = await getScores(shiftMonth(balMonth, -1));
+  const avg = avgOf(sc), pavg = avgOf(prev);
+  const d = monthOf(balMonth), pd = monthOf(shiftMonth(balMonth, -1));
+  let cmp = '';
+  if (avg != null && pavg != null) {
+    const diff = avg - pavg;
+    cmp = Math.abs(diff) < 0.05 ? `Как в ${MON_IN[pd.getMonth()]}` : `В ${MON_IN[pd.getMonth()]} было ${fmt1(pavg)} ${diff > 0 ? '↑' : '↓'}`;
+  }
+  const rows = SPHERE_KEYS.map((k, i) => {
+    const v = sc[k] || 0, pv = prev[k] || 0;
+    const tr = v && pv && v !== pv ? `<span class="trend ${v > pv ? 'up' : 'down'}">${v > pv ? '↑' : '↓'}${Math.abs(v - pv)}</span>` : '';
+    let dots = '';
+    for (let n = 1; n <= 10; n++) dots += `<button class="sdot${n <= v ? ' on' : ''}" data-sp="${k}" data-v="${n}" aria-label="${esc(sphereNames[i])}: ${n}"></button>`;
+    return `<div class="sphere"><div class="sphere-h"><span>${esc(sphereNames[i])}</span>${tr}<b>${v || '—'}</b></div><div class="sdots">${dots}</div></div>`;
+  }).join('');
+  view.innerHTML = `<section class="narrow">
+    <button class="back" data-href="#/more">${svg('back', 2)}Назад</button>
+    <h1>Колесо баланса</h1>
+    <p class="sub">Оцените каждую сферу жизни от 1 до 10 — раз в месяц</p>
+    <div class="month-nav">
+      <button class="arrow" data-m="-1" aria-label="Прошлый месяц">${svg('left', 2)}</button>
+      <span>${MON_N[d.getMonth()]} ${d.getFullYear()}</span>
+      <button class="arrow" data-m="1" aria-label="Следующий месяц" ${balMonth >= cur ? 'disabled' : ''}>${svg('right', 2)}</button>
+    </div>
+    <div class="card wheel-card">
+      <div class="wheel-wrap">${starSvg(sc, true)}
+        <div class="wheel-avg"><b>${avg == null ? '—' : fmt1(avg)}</b><small>из 10</small></div>
+        ${SPHERE_KEYS.map((k, i) => { const a = -Math.PI / 2 + i * Math.PI / 4; return `<span class="wl" style="left:${(50 + 46 * Math.cos(a)).toFixed(1)}%;top:${(50 + 46 * Math.sin(a)).toFixed(1)}%">${esc(sphereNames[i])}</span>`; }).join('')}
+      </div>
+      ${cmp ? `<p class="hint" style="text-align:center">${cmp}</p>` : ''}
+    </div>
+    <div class="card">${rows}</div>
+    <div class="goal-actions"><button class="btn-ghost" id="rename">Переименовать сферы</button></div>
+  </section>`;
+  view.querySelector('.back').onclick = () => location.hash = '#/more';
+  view.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
+    const n = shiftMonth(balMonth, +b.dataset.m); if (n > cur) return; balMonth = n; screenBalance();
+  });
+  view.querySelectorAll('[data-sp]').forEach(b => b.onclick = async () => {
+    const s2 = await getScores(balMonth), k = b.dataset.sp, v = +b.dataset.v;
+    if (s2[k] === v) delete s2[k]; else s2[k] = v;     // tap the current score again to clear it
+    await DB.put('balance', { id: 'balance-' + balMonth, month: balMonth, scores: s2 });
+    screenBalance();
+  });
+  view.querySelector('#rename').onclick = openRenameSheet;
+  window.scrollTo(0, y);
+}
+
+function openRenameSheet() {
+  const sheet = document.createElement('div');
+  sheet.className = 'sheet';
+  document.body.appendChild(sheet); document.body.classList.add('locked');
+  const close = () => { sheet.remove(); document.body.classList.remove('locked'); };
+  sheet.onclick = e => { if (e.target === sheet) close(); };
+  sheet.innerHTML = `<div class="sheet-box">
+    <div class="sheet-h"><h2>Сферы жизни</h2><button class="icon-btn" data-close aria-label="Закрыть">${svg('x', 2)}</button></div>
+    ${sphereNames.map((n, i) => `<label class="lbl" style="margin-top:10px">${SPHERE_DEF[i]}<input class="field" data-ren="${i}" maxlength="20" value="${esc(n)}"></label>`).join('')}
+    <button class="btn wide" id="rsave" style="margin-top:18px">Сохранить</button>
+    <button class="link-del" id="rreset">Вернуть исходные названия</button>
+  </div>`;
+  sheet.querySelector('[data-close]').onclick = close;
+  sheet.querySelector('#rsave').onclick = async () => {
+    sphereNames = [...sheet.querySelectorAll('[data-ren]')].map((x, i) => x.value.trim() || SPHERE_DEF[i]);
+    await DB.setSetting('spheres', sphereNames); close(); screenBalance(); toast('Сохранено');
+  };
+  sheet.querySelector('#rreset').onclick = async () => {
+    sphereNames = SPHERE_DEF.slice(); await DB.setSetting('spheres', sphereNames); close(); screenBalance();
+  };
+}
+
 /* ---------- backgrounds ---------- */
 const BGS = [
   ['night', 'Горы ночью', false],
@@ -729,7 +832,7 @@ async function route() {
     case 'goal': return screenGoal(parts[1]);
     case 'diary': return screenStub('diary', 'Дневник', 'Заметки с фото появятся здесь совсем скоро.');
     case 'more': return screenMore();
-    case 'balance': return screenStub('more', 'Колесо баланса', 'Восемь сфер жизни появятся здесь совсем скоро.', '#/more');
+    case 'balance': balMonth = monthKey(new Date()); return screenBalance();
     case 'library': return screenStub('more', 'Библиотека', 'Читалка PDF появится здесь совсем скоро.', '#/more');
     case 'settings': return screenSettings();
     default: location.hash = '#/today';
@@ -756,7 +859,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 }
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 
-Promise.all([DB.getSetting('name', ''), DB.getSetting('goals', null), DB.getSetting('bg', 'night')]).then(([n, g, bg]) => {
+Promise.all([DB.getSetting('name', ''), DB.getSetting('goals', null), DB.getSetting('bg', 'night'), DB.getSetting('spheres', null)]).then(([n, g, bg, sp]) => {
+  if (sp && sp.length === 8) sphereNames = sp;
   name = n; if (g) goals = Object.assign(goals, g); applyBg(bg); route();
 });
 })();
