@@ -138,8 +138,8 @@ const DB = (() => {
     const r = await req(db.transaction('kv').objectStore('kv').get(k));
     return r ? r.v : def;
   }
-  // settings whose name starts with "sync" belong to this device only and are not sent to the sheet
-  const localOnly = k => k.startsWith('sync');
+  // settings whose name starts with "sync" or "gemini" belong to this device only and are not sent to the sheet
+  const localOnly = k => k.startsWith('sync') || k.startsWith('gemini');   // the Gemini key stays on the device too
   async function setSetting(k, v) {
     const db = await open();
     const at = Date.now();

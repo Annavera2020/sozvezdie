@@ -36,6 +36,7 @@ const I = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'
 };
 const svg = (k, sw = 1.6) => `<svg viewBox="0 0 24 24" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${I[k]}</svg>`;
+const CAM = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.6"/></svg>`;
 const MIC = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>`;
 const brand = `<div class="brand"><svg viewBox="0 0 24 24"><path d="${STAR_PATH}"/></svg>СОЗВЕЗДИЕ</div>`;
 const CHECK_STAR = `<svg viewBox="0 0 24 24" fill="#1b1a2e"><path d="M12 1l2.8 8.2L23 12l-8.2 2.8L12 23l-2.8-8.2L1 12l8.2-2.8z"/></svg>`;
@@ -388,6 +389,7 @@ async function openFoodSheet(meal, done) {
   const mealLabel = mealWord(meal), mealAcc = mealWord(meal, true);
   const myList = async () => (await DB.all('myfoods')).map(f => ({ n: f.n, k: f.k, u: f.u || 'порция', g: f.g || 100, c: f.dish ? 'Мои блюда' : 'Мои продукты', my: f.id }));
   let mine = await myList();
+  const gKey = await DB.getSetting('geminiKey', '');
   const sheet = document.createElement('div');
   sheet.className = 'sheet';
   document.body.appendChild(sheet); document.body.classList.add('locked');
@@ -409,11 +411,14 @@ async function openFoodSheet(meal, done) {
   function mainView(q = '') {
     sheet.innerHTML = `<div class="sheet-box">${head(mealLabel)}
       <div class="search-row"><input class="field" id="fq" placeholder="Найти: гречка, салат, борщ…" value="${esc(q)}" autocomplete="off" enterkeyhint="search">
-        <button class="mic" id="mic" aria-label="Сказать голосом">${MIC}</button></div>
+        <button class="mic" id="mic" aria-label="Сказать голосом">${MIC}</button>
+        ${gKey ? `<label class="mic" id="cam" aria-label="Сфоткать еду">${CAM}<input type="file" accept="image/*" hidden id="camf"></label>` : ''}</div>
       <div id="fbody"></div>
     </div>`;
     wire();
     sheet.querySelector('#mic').onclick = () => listenView();
+    const cf = sheet.querySelector('#camf');
+    if (cf) cf.onchange = e => { const f = e.target.files[0]; if (f) photoView(f); };
     const inp = sheet.querySelector('#fq');
     inp.oninput = () => body(inp.value);   // only the lower part changes, so the keyboard stays open
     body(q);
@@ -634,6 +639,67 @@ async function openFoodSheet(meal, done) {
         finish(items.length > 1 ? 'Добавлено: ' + items.length : 'Добавлено');
       };
       if (typing && !text) sheet.querySelector('#vt').focus();
+    };
+    draw();
+  }
+
+  /* --- photo: Gemini looks at the plate, the student checks --- */
+  async function photoView(file) {
+    const url = URL.createObjectURL(file);
+    sheet.innerHTML = `<div class="sheet-box">${head('Смотрю на фото…', () => mainView())}
+      <div class="photo-prev"><img src="${url}" alt=""></div>
+      <p class="hint" style="text-align:center">Gemini считает калории, это займёт несколько секунд</p></div>`;
+    let stop = false;
+    wire(() => { stop = true; mainView(); });
+    try {
+      const got = await Gemini.analyze(file);
+      if (!stop) photoConfirm(got, url);
+    } catch (e) {
+      if (stop) return;
+      sheet.innerHTML = `<div class="sheet-box">${head('Фото', () => mainView())}
+        <div class="photo-prev"><img src="${url}" alt=""></div>
+        <p class="voice-why">${esc(Gemini.explain(e))}</p>
+        <button class="btn wide" id="pback" style="margin-top:14px">Добавить вручную</button></div>`;
+      wire(() => mainView());
+      sheet.querySelector('#pback').onclick = () => mainView();
+    }
+  }
+  function photoConfirm(got, url) {
+    const items = got.map(x => ({ name: x.name, grams: x.grams, per: x.grams ? x.kcal / x.grams : 0 }));
+    const kcalOf = x => Math.round(x.per * x.grams);
+    const draw = () => {
+      const tk = items.reduce((s, x) => s + kcalOf(x), 0);
+      sheet.innerHTML = `<div class="sheet-box">${head('Проверьте', () => mainView())}
+        <div class="photo-prev small"><img src="${url}" alt=""></div>
+        ${items.length ? `<div class="results">${items.map((x, i) => `<div class="res pitem">
+            <input class="field pname" data-pn="${i}" value="${esc(x.name)}" maxlength="60" aria-label="Что это">
+            <label class="pgr"><input class="field" data-pg="${i}" type="number" inputmode="numeric" min="1" max="3000" value="${x.grams}" aria-label="Граммы"><span>г</span></label>
+            <b data-pk="${i}">≈ ${num(kcalOf(x))}<small> ккал</small></b>
+            <button class="del" data-pd="${i}" aria-label="Убрать">${svg('x', 2)}</button></div>`).join('')}</div>
+          <p class="hint">Gemini оценивает на глаз — поправьте название или граммы, если видите неточность. Калории пересчитаются.</p>
+          <button class="btn wide" id="addall" style="margin-top:14px">Добавить всё в «${mealAcc}» · ≈ ${num(tk)} ккал</button>`
+        : '<p class="hint">Список пуст.</p>'}
+        <button class="btn-ghost wide" id="pmore" style="margin-top:10px">+ Добавить вручную</button></div>`;
+      wire(() => mainView());
+      sheet.querySelectorAll('[data-pn]').forEach(inp => inp.oninput = () => { items[+inp.dataset.pn].name = inp.value; });
+      sheet.querySelectorAll('[data-pg]').forEach(inp => inp.oninput = () => {
+        const i = +inp.dataset.pg, g = Math.max(0, Math.round(+inp.value || 0)); items[i].grams = g;
+        sheet.querySelector(`[data-pk="${i}"]`).innerHTML = `≈ ${num(kcalOf(items[i]))}<small> ккал</small>`;
+        const tk2 = items.reduce((s, x) => s + kcalOf(x), 0), aa = sheet.querySelector('#addall');
+        if (aa) aa.textContent = `Добавить всё в «${mealAcc}» · ≈ ${num(tk2)} ккал`;
+      });
+      sheet.querySelectorAll('[data-pd]').forEach(b => b.onclick = () => { items.splice(+b.dataset.pd, 1); draw(); });
+      sheet.querySelector('#pmore').onclick = () => mainView();
+      const aa = sheet.querySelector('#addall');
+      if (aa) aa.onclick = async () => {
+        const list = items.filter(x => x.name.trim() && x.grams > 0);
+        for (const x of list) {
+          const k100 = Math.round(x.per * 100);
+          await addMeal(meal, { name: x.name.trim(), grams: x.grams, kcal100: k100, kcal: kcalOf(x), approx: true, label: x.grams + ' г · по фото',
+            ref: { n: x.name.trim(), k: k100, u: 'порция', g: x.grams, a: 1, c: 'По фото' }, amount: 1 });
+        }
+        finish(list.length > 1 ? 'Добавлено: ' + list.length : 'Добавлено');
+      };
     };
     draw();
   }
@@ -1463,8 +1529,10 @@ function screenSettings() {
     </div>
     <div class="card"><div class="label">Установка</div>${installHint()}</div>
     <div class="card" id="sync-card"></div>
+    <div class="card" id="gem-card"></div>
   </section>`;
   drawSync(view.querySelector('#sync-card'));
+  drawGemini(view.querySelector('#gem-card'));
   view.querySelector('.back').onclick = () => location.hash = '#/more';
   view.querySelector('#name-form').onsubmit = async e => {
     e.preventDefault();
@@ -1490,6 +1558,40 @@ function screenSettings() {
   });
   const ib = view.querySelector('#install');
   if (ib) ib.onclick = async () => { installEvt.prompt(); await installEvt.userChoice; installEvt = null; screenSettings(); };
+}
+
+/* ---------- calories from a photo (Gemini key) ---------- */
+async function drawGemini(box) {
+  if (!box) return;
+  const key = await DB.getSetting('geminiKey', '');
+  const about = `<p class="hint">На бесплатном тарифе Google может использовать присланные фото для улучшения своих продуктов. Gemini не работает в России, Беларуси и на Кубе. Калории по фото — примерные.</p>`;
+  if (key) {
+    box.innerHTML = `<div class="label">Калории по фото</div>
+      <p class="sync-st">Ключ Gemini сохранён ✓</p>
+      <p class="hint">В окне «Завтрак», «Обед»… рядом с микрофоном есть кнопка с камерой: сфотографируйте тарелку — приложение предложит блюда и калории, вы проверите.</p>
+      ${about}
+      <div class="goal-actions"><button class="btn-ghost" id="gk-del">Удалить ключ</button></div>`;
+    box.querySelector('#gk-del').onclick = async () => {
+      if (!confirm('Удалить ключ Gemini с этого устройства? Кнопка с камерой пропадёт.')) return;
+      await DB.setSetting('geminiKey', ''); drawGemini(box);
+    };
+    return;
+  }
+  box.innerHTML = `<div class="label">Калории по фото</div>
+    <p class="hint">Приложение может прикинуть калории по фото тарелки с помощью Gemini — искусственного интеллекта Google. Нужен ваш личный бесплатный ключ:</p>
+    <ol class="hint steps"><li>Откройте <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> и войдите в свой Google-аккаунт.</li>
+      <li>Нажмите «Create API key» (Создать ключ).</li><li>Скопируйте ключ и вставьте сюда.</li></ol>
+    <label class="lbl">Ключ Gemini<input class="field" id="gk" autocomplete="off" spellcheck="false" placeholder="AIza…"></label>
+    <button class="btn wide" id="gk-go" style="margin-top:14px">Сохранить и проверить</button>
+    <p class="hint sync-err" id="gk-err" hidden></p>
+    ${about}`;
+  box.querySelector('#gk-go').onclick = async () => {
+    const v = box.querySelector('#gk').value.trim(), btn = box.querySelector('#gk-go'), err = box.querySelector('#gk-err');
+    if (!v) return box.querySelector('#gk').focus();
+    err.hidden = true; btn.disabled = true; btn.textContent = 'Проверяю…';
+    try { await Gemini.check(v); await DB.setSetting('geminiKey', v); toast('Ключ работает'); drawGemini(box); }
+    catch (e) { err.textContent = Gemini.explain(e); err.hidden = false; btn.disabled = false; btn.textContent = 'Сохранить и проверить'; }
+  };
 }
 
 /* ---------- my Google Sheet (sync) ---------- */
