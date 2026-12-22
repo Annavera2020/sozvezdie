@@ -139,16 +139,20 @@ function writeRows_(s, recs) {
   data.forEach((row, i) => { at[row[iId]] = i; });
   const tz = SpreadsheetApp.getActive().getSpreadsheetTimeZone();
   let saved = 0, skipped = 0, seq = seq_();
+  const touched = [];
   recs.forEach(r => {
     const i = at[r.id];
     if (i !== undefined && +data[i][iUpd] > +r.updatedAt) { skipped++; return; }   // the sheet has a newer version
     const row = rowFor_(conf, r, ++seq, tz);
     if (i !== undefined) data[i] = row; else { at[r.id] = data.length; data.push(row); }
+    touched.push(at[r.id]);
     saved++;
   });
   if (!saved) return { saved, skipped };
   if (data.length + 1 > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), data.length + 1 - sh.getMaxRows() + 200);
   sh.getRange(2, 1, data.length, w).setNumberFormat('@').setValues(data);   // '@' keeps dates like 2026-12-22 as text
+  // deleted records stay in the sheet (other devices learn about the deletion from them) but are hidden
+  touched.forEach(i => { if (data[i][n + 2] === 'да') sh.hideRows(i + 2); else sh.showRows(i + 2); });
   setSeq_(seq);
   return { saved, skipped };
 }
