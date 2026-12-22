@@ -75,7 +75,40 @@ const DB = (() => {
     tx.objectStore(store).put(rec);
     tx.objectStore('outbox').add({ store, id: rec.id, at: rec.updatedAt });
     await done(tx);
+    changed();
     return rec;
+  }
+
+  // a record that came from the Google Sheet: saved as is, not queued for sending back
+  async function putRaw(store, rec) {
+    const db = await open();
+    const tx = db.transaction(store, 'readwrite');
+    tx.objectStore(store).put(rec);
+    await done(tx);
+  }
+
+  // every record, deleted ones too (the sync sends deletions)
+  async function allRaw(store) {
+    const db = await open();
+    return req(db.transaction(store).objectStore(store).getAll());
+  }
+
+  async function outboxAll() {
+    const db = await open();
+    return req(db.transaction('outbox').objectStore('outbox').getAll());
+  }
+  // drop queue entries up to number n (the ones that have been sent)
+  async function outboxClear(n) {
+    const db = await open();
+    const tx = db.transaction('outbox', 'readwrite');
+    tx.objectStore('outbox').delete(IDBKeyRange.upperBound(n));
+    await done(tx);
+  }
+
+  let changeTimer;
+  function changed() {
+    clearTimeout(changeTimer);
+    changeTimer = setTimeout(() => window.dispatchEvent(new Event('sz-change')), 50);
   }
 
   async function get(store, id) {
@@ -105,12 +138,28 @@ const DB = (() => {
     const r = await req(db.transaction('kv').objectStore('kv').get(k));
     return r ? r.v : def;
   }
+  // settings whose name starts with "sync" belong to this device only and are not sent to the sheet
+  const localOnly = k => k.startsWith('sync');
   async function setSetting(k, v) {
     const db = await open();
+    const at = Date.now();
+    const tx = db.transaction(['kv', 'outbox'], 'readwrite');
+    tx.objectStore('kv').put({ k, v, updatedAt: at });
+    if (!localOnly(k)) tx.objectStore('outbox').add({ store: 'kv', id: k, at });
+    await done(tx);
+    if (!localOnly(k)) changed();
+  }
+  async function getSettingRec(k) {
+    const db = await open();
+    return req(db.transaction('kv').objectStore('kv').get(k));
+  }
+  async function setSettingRaw(k, v, updatedAt) {
+    const db = await open();
     const tx = db.transaction('kv', 'readwrite');
-    tx.objectStore('kv').put({ k, v });
+    tx.objectStore('kv').put({ k, v, updatedAt });
     await done(tx);
   }
 
-  return { put, get, byIndex, all, remove, getSetting, setSetting, uid };
+  return { put, get, byIndex, all, remove, getSetting, setSetting, uid,
+    putRaw, allRaw, outboxAll, outboxClear, getSettingRec, setSettingRaw, localOnly };
 })();

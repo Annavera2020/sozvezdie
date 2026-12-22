@@ -1298,7 +1298,23 @@ let readNight = false;
 async function screenBook(id) {
   chrome(false);
   const book = await DB.get('books', id), file = await DB.get('bookfiles', id);
-  if (!book || book.deleted || !file) { location.hash = '#/library'; return; }
+  if (!book || book.deleted || !file || file.deleted) { location.hash = '#/library'; return; }
+  if (!file.blob) {
+    // the book was added on another device: fetch it from the sheet once
+    chrome(true, 'more');
+    view.innerHTML = `<section class="narrow"><button class="back">${svg('back', 2)}К полке</button>
+      <h1>${esc(book.title)}</h1><p class="sub" id="dl">${Sync.on ? 'Загружаю книгу из таблицы…' : 'Эта книга добавлена на другом устройстве. Подключите свою таблицу в Настройках, чтобы загрузить её.'}</p></section>`;
+    view.querySelector('.back').onclick = () => location.hash = '#/library';
+    if (!Sync.on) return;
+    try {
+      file.blob = await Sync.fetchBook(id, p => { const el = document.getElementById('dl'); if (el) el.textContent = 'Загружаю книгу из таблицы… ' + Math.round(p * 100) + '%'; });
+    } catch (e) {
+      const el = document.getElementById('dl'); if (el) el.textContent = 'Не получилось загрузить. ' + Sync.explain(e);
+      return;
+    }
+    if (location.hash !== '#/book/' + id) return;
+    chrome(false);
+  }
   view.innerHTML = `<section class="reader">
     <div class="rbar">
       <button class="icon-btn" id="rback" aria-label="К полке">${svg('back', 2)}</button>
@@ -1446,9 +1462,9 @@ function screenSettings() {
       <label class="row">Калорий в день<select id="g-kcal">${opts([1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 2000, 2100, 2200, 2300, 2400, 2500, 2700, 3000, 3500], goals.kcal, v => num(v))}</select></label>
     </div>
     <div class="card"><div class="label">Установка</div>${installHint()}</div>
-    <div class="card"><div class="label">Где хранятся записи</div>
-      <p class="hint">Пока только на этом устройстве. Подключение своей Google Таблицы появится в одном из следующих обновлений.</p></div>
+    <div class="card" id="sync-card"></div>
   </section>`;
+  drawSync(view.querySelector('#sync-card'));
   view.querySelector('.back').onclick = () => location.hash = '#/more';
   view.querySelector('#name-form').onsubmit = async e => {
     e.preventDefault();
@@ -1476,6 +1492,72 @@ function screenSettings() {
   if (ib) ib.onclick = async () => { installEvt.prompt(); await installEvt.userChoice; installEvt = null; screenSettings(); };
 }
 
+/* ---------- my Google Sheet (sync) ---------- */
+function syncStatusText(st) {
+  if (st.state === 'busy') return st.msg || 'Сохраняю в таблицу…';
+  if (st.state === 'error' || st.state === 'offline') return st.msg;
+  if (!st.at) return 'Ещё не сохранялось';
+  const d = new Date(st.at), t = pad(d.getHours()) + ':' + pad(d.getMinutes());
+  return 'Всё сохранено в таблице · ' + (iso(d) === todayIso() ? 'сегодня в ' + t : d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' }) + ' в ' + t);
+}
+function connectForm(btnText) {
+  return `<label class="lbl">Адрес таблицы<input class="field" id="s-url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" spellcheck="false"></label>
+    <label class="lbl">Ключ<input class="field" id="s-key" autocomplete="off" spellcheck="false"></label>
+    <button class="btn wide" id="s-go" style="margin-top:14px">${btnText}</button>
+    <p class="hint sync-err" id="s-err" hidden></p>`;
+}
+async function tryConnect(box, wait) {
+  const btn = box.querySelector('#s-go'), err = box.querySelector('#s-err'), txt = btn.textContent;
+  err.hidden = true; btn.disabled = true; btn.textContent = 'Проверяю…';
+  try {
+    await Sync.connect(box.querySelector('#s-url').value, box.querySelector('#s-key').value, wait);
+    return true;
+  } catch (e) {
+    err.textContent = (e.code === 'url' || e.code === 'key') ? e.message : Sync.explain(e); err.hidden = false;
+    return false;
+  } finally { btn.disabled = false; btn.textContent = txt; }
+}
+async function drawSync(box) {
+  if (!box) return;
+  if (Sync.on) {
+    const title = await DB.getSetting('syncTitle', '');
+    box.innerHTML = `<div class="label">Моя Google Таблица</div>
+      <p class="hint">Записи сохраняются на устройстве и в вашей таблице${title ? ' «' + esc(title) + '»' : ''}. На другом устройстве вставьте тот же адрес и ключ — и всё появится там.</p>
+      <p class="sync-st" id="sync-st"></p>
+      <div class="goal-actions"><button class="btn" id="sync-now">Сохранить сейчас</button><button class="btn-ghost" id="sync-off">Отключить</button></div>`;
+    paintSyncStatus(Sync.status);
+    box.querySelector('#sync-now').onclick = () => Sync.run();
+    box.querySelector('#sync-off').onclick = async () => {
+      if (!confirm('Отключить таблицу? Записи останутся и на устройстве, и в таблице, но перестанут сохраняться туда.')) return;
+      await Sync.disconnect(); drawSync(box);
+    };
+  } else {
+    box.innerHTML = `<div class="label">Моя Google Таблица</div>
+      <p class="hint">Сейчас записи хранятся только на этом устройстве. Подключите свою Google Таблицу — тогда они сохранятся в ней и появятся на других ваших устройствах.</p>
+      ${connectForm('Подключить')}`;
+    box.querySelector('#s-go').onclick = async () => { if (await tryConnect(box, false)) { toast('Таблица подключена'); drawSync(box); } };
+  }
+}
+function paintSyncStatus(st) {
+  const el = document.getElementById('sync-st'); if (!el) return;
+  el.textContent = syncStatusText(st);
+  el.classList.toggle('warn', st.state === 'error' || st.state === 'offline');
+}
+window.addEventListener('sz-sync-status', e => paintSyncStatus(e.detail));
+
+// data came from the sheet: take the new settings and redraw, unless the student is in the middle of something
+let redrawLater = false;
+window.addEventListener('sz-synced', async () => {
+  const hadName = !!name;
+  await loadSettings();
+  for (const k in imgUrls) { URL.revokeObjectURL(imgUrls[k]); delete imgUrls[k]; }
+  const busy = location.hash.startsWith('#/book/') || location.hash.startsWith('#/settings') || document.querySelector('.sheet')
+    || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
+  if (!hadName && name) return route();
+  if (busy) { redrawLater = true; return; }
+  route();
+});
+
 function screenWelcome() {
   chrome(false);
   view.innerHTML = `<section class="welcome">
@@ -1486,7 +1568,18 @@ function screenWelcome() {
       <form id="welcome-form" style="margin-top:12px">
         <input class="field" id="wname" placeholder="Ваше имя" maxlength="40" autocomplete="given-name">
         <button class="btn wide" type="submit" style="margin-top:12px">Начать</button></form></div>
+    <button class="link-btn" id="w-have">Я уже пользуюсь «Созвездием» на другом устройстве</button>
+    <div class="card" id="w-sync" hidden><div class="label">Моя Google Таблица</div>
+      <p class="hint">Вставьте адрес и ключ своей таблицы — записи загрузятся из неё.</p>${connectForm('Подключить и загрузить')}</div>
   </section>`;
+  view.querySelector('#w-have').onclick = () => { const c = view.querySelector('#w-sync'); c.hidden = false; c.querySelector('#s-url').focus(); };
+  view.querySelector('#w-sync #s-go').onclick = async () => {
+    const box = view.querySelector('#w-sync');
+    if (!(await tryConnect(box, true))) return;
+    await loadSettings();
+    if (name) { location.hash = '#/today'; route(); }
+    else { toast('Таблица подключена'); box.hidden = true; inp.focus(); }
+  };
   const inp = view.querySelector('#wname'); inp.focus();
   view.querySelector('#welcome-form').onsubmit = async e => {
     e.preventDefault();
@@ -1498,6 +1591,7 @@ function screenWelcome() {
 
 /* ---------- router ---------- */
 async function route() {
+  redrawLater = false;
   if (!name) return screenWelcome();
   const parts = (location.hash.replace(/^#\/?/, '') || 'today').split('/'), r = parts[0];
   window.scrollTo(0, 0);
@@ -1538,10 +1632,13 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 }
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 
-migrateSleep().catch(() => {}).then(() => Promise.all([DB.getSetting('name', ''), DB.getSetting('goals', null), DB.getSetting('bg', 'night'), DB.getSetting('spheres', null), DB.getSetting('accent', 'indigo'), DB.getSetting('readNight', false)]).then(([n, g, bg, sp, ac, rn]) => {
+async function loadSettings() {
+  const [n, g, bg, sp, ac, rn] = await Promise.all([DB.getSetting('name', ''), DB.getSetting('goals', null), DB.getSetting('bg', 'night'),
+    DB.getSetting('spheres', null), DB.getSetting('accent', 'indigo'), DB.getSetting('readNight', false)]);
   readNight = !!rn;
   applyAccent(ac);
   if (sp && sp.length === 8) sphereNames = sp;
-  name = n; if (g) goals = Object.assign(goals, g); if (!Array.isArray(goals.quick)) goals.quick = [300, 500, 800]; applyBg(bg); route();
-}));
+  name = n; if (g) goals = Object.assign(goals, g); if (!Array.isArray(goals.quick)) goals.quick = [300, 500, 800]; applyBg(bg);
+}
+migrateSleep().catch(() => {}).then(loadSettings).then(() => { route(); Sync.init(); });
 })();
