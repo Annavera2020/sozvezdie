@@ -55,13 +55,13 @@ function onOpen() {
 function showConnect() {
   const key = ensureKey_();
   ensureSheets_();
-  let url = '';
-  try { url = ScriptApp.getService().getUrl() || ''; } catch (e) { /* not deployed yet */ }
+  // The web app address is taken from "Manage deployments": the address Apps Script reports by itself can be wrong.
+  const WHERE = 'Расширения → Apps Script → Начать развертывание → Управление развертываниями → «URL веб-приложения» (заканчивается на /exec)';
   const page = sheet_('Подключение');
   page.clear();
   page.getRange('A1:B4').setValues([
     ['Ключ', key],
-    ['Адрес', url || 'сначала разверните скрипт как веб-приложение'],
+    ['Адрес', WHERE],
     ['', ''],
     ['Скопируйте адрес и ключ в приложение: Ещё → Настройки → Моя Google Таблица.', '']
   ]);
@@ -69,11 +69,11 @@ function showConnect() {
   const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
   const html = HtmlService.createHtmlOutput(
     '<div style="font:14px Arial;line-height:1.5">' +
-    '<p>Скопируйте эти две строки в приложение:<br><b>Ещё → Настройки → Моя Google Таблица</b>.</p>' +
-    '<p>Адрес:<br><textarea readonly style="width:100%;height:64px" onclick="this.select()">' + esc(url || 'Скрипт ещё не развёрнут как веб-приложение. Адрес появится после развёртывания.') + '</textarea></p>' +
-    '<p>Ключ:<br><textarea readonly style="width:100%;height:40px" onclick="this.select()">' + esc(key) + '</textarea></p>' +
+    '<p>В приложении откройте <b>Ещё → Настройки → Моя Google Таблица</b> и вставьте две строки.</p>' +
+    '<p><b>1. Адрес</b> возьмите здесь:<br>' + esc(WHERE) + '.</p>' +
+    '<p><b>2. Ключ:</b><br><textarea readonly style="width:100%;height:40px" onclick="this.select()">' + esc(key) + '</textarea></p>' +
     '<p style="color:#777">Ключ — как пароль. Никому его не показывайте. Он также записан на листе «Подключение».</p></div>'
-  ).setWidth(460).setHeight(360);
+  ).setWidth(460).setHeight(380);
   SpreadsheetApp.getUi().showModalDialog(html, 'Подключение «Созвездия»');
 }
 
