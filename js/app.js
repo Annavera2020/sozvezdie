@@ -764,6 +764,19 @@ async function saveImage(id, file) {
   await DB.put('images', { id, blob, type: 'image/jpeg' });
   if (imgUrls[id]) { URL.revokeObjectURL(imgUrls[id]); delete imgUrls[id]; }
 }
+// picture straight from the cover: tap «Добавить картинку», pick a photo, done
+const PIC = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="M21 16l-5-5-8 8"/></svg>`;
+function bindPicChips(rerender) {
+  view.querySelectorAll('[data-pic]').forEach(l => {
+    l.onclick = e => e.stopPropagation();          // do not open the goal when the chip is tapped in the list
+    l.querySelector('input').onchange = async e => {
+      const file = e.target.files[0]; if (!file) return;
+      l.classList.add('busy');
+      try { await saveImage('goal-' + l.dataset.pic, file); toast('Картинка добавлена'); } catch (err) { toast('Не получилось загрузить картинку'); }
+      rerender();
+    };
+  });
+}
 const COVER_STUB = `<div class="cover-stub"><svg viewBox="0 0 200 110" fill="none">
   <path d="M30 80 L62 52 L100 60 L128 30 L168 42" stroke="currentColor" stroke-width="1.2" opacity=".7"/>
   <path d="M100 60 L118 88" stroke="currentColor" stroke-width="1.2" opacity=".7"/>
@@ -780,13 +793,15 @@ const goalsWord = n => { const a = n % 10, b = n % 100; return a === 1 && b !== 
 async function goalCard(g) {
   const st = await goalSteps(g.id);
   const done = st.filter(s => s.done).length, n = st.length, pct = n ? Math.round(done / n * 100) : 0;
-  return `<button class="card goal${g.done ? ' achieved' : ''}" data-goal="${g.id}">
-    <div class="cover-box">${await coverHtml(g)}${g.done ? '<span class="badge">Сбылось ✦</span>' : ''}</div>
+  const hasImg = !!(await imgUrl('goal-' + g.id));
+  return `<div class="card goal${g.done ? ' achieved' : ''}" data-goal="${g.id}" role="button" tabindex="0">
+    <div class="cover-box">${await coverHtml(g)}${g.done ? '<span class="badge">Сбылось ✦</span>' : ''}
+      ${hasImg ? '' : `<label class="pic-chip" data-pic="${g.id}">${PIC} Добавить картинку<input type="file" accept="image/*" hidden></label>`}</div>
     <h2>${esc(g.title)}</h2>
     ${g.done ? `<p class="hint">${human(new Date(g.doneAt))} ${new Date(g.doneAt).getFullYear()}</p>`
       : `<div class="meta"><span>${n ? 'Готово ' + done + ' из ' + n : 'Добавьте шаги'}</span><b>${pct}%</b></div>
          <div class="bar"><i style="width:${pct}%"></i></div>`}
-  </button>`;
+  </div>`;
 }
 
 async function screenGoals() {
@@ -806,6 +821,7 @@ async function screenGoals() {
     ${doneHtml ? `<h3 class="section-t">Сбывшиеся ✦</h3><div class="goals small">${doneHtml}</div>` : ''}
   </section>`;
   view.querySelector('#new-goal').onclick = () => openGoalSheet(null);
+  bindPicChips(screenGoals);
   view.querySelectorAll('[data-goal]').forEach(b => b.onclick = () => location.hash = '#/goal/' + b.dataset.goal);
 }
 
@@ -819,7 +835,8 @@ async function screenGoal(id) {
   view.innerHTML = `<section class="narrow">
     <button class="back" data-href="#/goals">${svg('back', 2)}Все цели</button>
     <div class="card goal-page" id="day-card">
-      <div class="cover-box big">${await coverHtml(g)}${g.done ? '<span class="badge">Сбылось ✦</span>' : ''}</div>
+      <div class="cover-box big">${await coverHtml(g)}${g.done ? '<span class="badge">Сбылось ✦</span>' : ''}
+        <label class="pic-chip" data-pic="${g.id}">${PIC} ${(await imgUrl('goal-' + g.id)) ? 'Сменить картинку' : 'Добавить картинку'}<input type="file" accept="image/*" hidden></label></div>
       <div class="card-h" style="margin-top:16px"><h2>${esc(g.title)}</h2></div>
       <div class="meta"><span>${n ? 'Готово ' + done + ' из ' + n : 'Пока нет шагов'}</span><b>${pct}%</b></div>
       <div class="bar"><i style="width:${pct}%"></i></div>
@@ -852,6 +869,7 @@ async function screenGoal(id) {
     view.querySelector('form.add input').focus();
   };
   view.querySelector('#edit-goal').onclick = () => openGoalSheet(g);
+  bindPicChips(rerender);
   view.querySelector('#del-goal').onclick = async () => {
     if (!confirm('Удалить цель «' + g.title + '» со всеми шагами?')) return;
     for (const s of st) await DB.remove('steps', s.id);
