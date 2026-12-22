@@ -2,7 +2,7 @@
 // Every record carries id, updatedAt and deleted, so it can later be synced to the student's Google Sheet.
 // Every change is also written to "outbox": the queue the sync step will send.
 const DB = (() => {
-  const NAME = 'sozvezdie', VER = 5;
+  const NAME = 'sozvezdie', VER = 6;
   let dbp;
 
   function open() {
@@ -36,6 +36,10 @@ const DB = (() => {
         }
         if (old < 5) {
           db.createObjectStore('balance', { keyPath: 'id' });           // wheel of life: id = 'balance-YYYY-MM', scores {sphere: 1..10}
+        }
+        if (old < 6) {
+          const d = db.createObjectStore('diary', { keyPath: 'id' });   // diary notes: date, text, mood 1..5, photos [image ids]
+          d.createIndex('date', 'date');
         }
       };
       r.onsuccess = () => {

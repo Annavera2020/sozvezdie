@@ -1073,6 +1073,148 @@ function openRenameSheet() {
   };
 }
 
+/* ---------- diary ---------- */
+// faces for the mood of the day, 1 = sad … 5 = happy
+const MOOD_MOUTH = ['M8 16.5c1.2-1.6 2.5-2.3 4-2.3s2.8.7 4 2.3', 'M8.5 16c1-.8 2.2-1.1 3.5-1.1s2.5.3 3.5 1.1', 'M8.5 15.5h7', 'M8.5 14.8c1 .9 2.2 1.3 3.5 1.3s2.5-.4 3.5-1.3', 'M7.8 14c1.1 1.8 2.5 2.7 4.2 2.7s3.1-.9 4.2-2.7'];
+const MOOD_NAME = ['Грустно', 'Так себе', 'Нормально', 'Хорошо', 'Отлично'];
+const moodSvg = m => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="9.2"/><circle cx="9" cy="10" r=".9" fill="currentColor"/><circle cx="15" cy="10" r=".9" fill="currentColor"/><path d="${MOOD_MOUTH[m - 1]}"/></svg>`;
+const fullDate = d => human(d) + (d.getFullYear() !== new Date().getFullYear() ? ' ' + d.getFullYear() : '') + ', ' + DOW[d.getDay()].toLowerCase();
+
+async function photosHtml(ids, big) {
+  const urls = (await Promise.all((ids || []).map(imgUrl))).filter(Boolean);
+  if (!urls.length) return '';
+  return `<div class="ph ph${Math.min(urls.length, 4)}${big ? ' big' : ''}">${urls.map(u => `<img src="${u}" alt="" loading="lazy">`).join('')}</div>`;
+}
+
+async function screenDiary() {
+  chrome(true, 'diary');
+  const notes = await DB.all('diary');
+  const sums = (await DB.all('notes')).filter(n => n.text && n.text.trim() && n.date);
+  const byDate = {};
+  notes.forEach(n => (byDate[n.date] = byDate[n.date] || { notes: [], sum: null }).notes.push(n));
+  sums.forEach(n => (byDate[n.date] = byDate[n.date] || { notes: [], sum: null }).sum = n);
+  const dates = Object.keys(byDate).sort().reverse();
+  let feed = '';
+  for (const d of dates) {
+    const g = byDate[d];
+    g.notes.sort((a, b) => b.createdAt - a.createdAt);
+    let cards = '';
+    for (const n of g.notes) cards += `<div class="card note-card" data-note="${n.id}" role="button" tabindex="0">
+        ${await photosHtml(n.photos)}
+        ${n.text ? `<p class="nt">${esc(n.text)}</p>` : ''}
+        <div class="nmeta">${n.mood ? `<span class="mood m${n.mood}">${moodSvg(n.mood)}${MOOD_NAME[n.mood - 1]}</span>` : ''}<span>${new Date(n.createdAt).toTimeString().slice(0, 5)}</span></div>
+      </div>`;
+    if (g.sum) cards += `<div class="card note-card sum" data-sum="${d}" role="button" tabindex="0"><div class="sum-t">Итог дня</div><p class="nt">${esc(g.sum.text)}</p></div>`;
+    feed += `<div class="day-group"><div class="dg-h">${fullDate(parse(d))}</div>${cards}</div>`;
+  }
+  view.innerHTML = `<section class="narrow">
+    <div class="top">${brand}</div>
+    <h1>Дневник</h1>
+    <p class="sub">Заметки, фото и итоги дней</p>
+    <button class="btn wide" id="new-note" style="margin:20px 0 6px">+ Новая заметка</button>
+    ${feed || `<div class="card" style="margin-top:14px"><p class="hint" style="text-align:center;margin:0">Здесь будет ваша история: моменты дня, фото, мысли и настроение. Итоги дня из «Моего дня» тоже появятся здесь.</p></div>`}
+  </section>`;
+  view.querySelector('#new-note').onclick = () => openNoteSheet(null);
+  view.querySelectorAll('[data-note]').forEach(b => b.onclick = () => location.hash = '#/note/' + b.dataset.note);
+  view.querySelectorAll('[data-sum]').forEach(b => b.onclick = () => { sel = b.dataset.sum; location.hash = '#/day'; });
+}
+
+async function screenNote(id) {
+  chrome(true, 'diary');
+  const n = await DB.get('diary', id);
+  if (!n || n.deleted) { location.hash = '#/diary'; return; }
+  view.innerHTML = `<section class="narrow">
+    <button class="back" data-href="#/diary">${svg('back', 2)}Дневник</button>
+    <h1 style="font-size:32px">${fullDate(parse(n.date))}</h1>
+    ${n.mood ? `<p class="mood big m${n.mood}">${moodSvg(n.mood)}${MOOD_NAME[n.mood - 1]}</p>` : ''}
+    <div class="card note-full">
+      ${await photosHtml(n.photos, true)}
+      ${n.text ? `<p class="nt full">${esc(n.text)}</p>` : ''}
+    </div>
+    <div class="goal-actions"><button class="btn-ghost" id="edit-note">Изменить</button><button class="btn-ghost" id="del-note">Удалить</button></div>
+  </section>`;
+  view.querySelector('.back').onclick = () => location.hash = '#/diary';
+  view.querySelector('#edit-note').onclick = () => openNoteSheet(n);
+  view.querySelector('#del-note').onclick = async () => {
+    if (!confirm('Удалить эту заметку?')) return;
+    for (const pid of n.photos || []) await DB.remove('images', pid);
+    await DB.remove('diary', id); location.hash = '#/diary'; toast('Заметка удалена');
+  };
+  view.querySelectorAll('.note-full img').forEach(im => im.onclick = () => window.open(im.src, '_blank'));
+}
+
+// dictation into a text field: tap the mic, speak, the words are added to the text
+function dictateInto(ta, btn) {
+  if (!SpeechRec) { toast('Этот браузер не умеет слушать — нажмите микрофон на клавиатуре'); ta.focus(); return null; }
+  if (!navigator.onLine) { toast('Для голоса нужен интернет'); return null; }
+  const rec = new SpeechRec(); rec.lang = 'ru-RU'; rec.interimResults = true; rec.continuous = true;
+  const base = ta.value ? ta.value.replace(/\s*$/, ' ') : '';
+  rec.onresult = e => {
+    const t = [...e.results].map(r => r[0].transcript).join(' ').trim();
+    ta.value = base + (t ? t.charAt(0).toUpperCase() + t.slice(1) : '');
+  };
+  const stop = () => { btn.classList.remove('on'); btn.onclick = () => { const r2 = dictateInto(ta, btn); }; };
+  rec.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') toast('Разрешите приложению доступ к микрофону'); else if (e.error === 'network') toast('Нет интернета — голос не распознать'); stop(); };
+  rec.onend = stop;
+  try { rec.start(); btn.classList.add('on'); btn.onclick = () => { try { rec.stop(); } catch (e) {} }; } catch (e) { toast('Не получилось включить микрофон'); return null; }
+  return rec;
+}
+
+async function openNoteSheet(n) {
+  const sheet = document.createElement('div');
+  sheet.className = 'sheet';
+  document.body.appendChild(sheet); document.body.classList.add('locked');
+  let rec = null;
+  const close = () => { try { rec && rec.stop(); } catch (e) {} sheet.remove(); document.body.classList.remove('locked'); };
+  sheet.onclick = e => { if (e.target === sheet) close(); };
+  const keep = (n && n.photos ? n.photos.slice() : []);   // existing photo ids
+  const added = [];                                          // new File objects
+  let mood = n ? n.mood || null : null;
+  const draw = async () => {
+    const keepUrls = await Promise.all(keep.map(imgUrl));
+    const thumbs = keep.map((id, i) => `<div class="thumb"><img src="${keepUrls[i]}" alt=""><button data-rk="${i}" aria-label="Убрать">${svg('x', 2)}</button></div>`).join('')
+      + added.map((f, i) => `<div class="thumb"><img src="${URL.createObjectURL(f)}" alt=""><button data-ra="${i}" aria-label="Убрать">${svg('x', 2)}</button></div>`).join('');
+    const box = sheet.querySelector('.sheet-box');
+    const text = box ? box.querySelector('#nt').value : (n ? n.text || '' : '');
+    const date = box ? box.querySelector('#nd').value : (n ? n.date : todayIso());
+    sheet.innerHTML = `<div class="sheet-box">
+      <div class="sheet-h"><h2>${n ? 'Заметка' : 'Новая заметка'}</h2><button class="icon-btn" data-close aria-label="Закрыть">${svg('x', 2)}</button></div>
+      <label class="lbl">Дата<input class="field" id="nd" type="date" value="${date}" max="${todayIso()}"></label>
+      <div class="lbl" style="margin-bottom:-6px">Текст</div>
+      <div class="ta-wrap"><textarea class="note" id="nt" rows="5" placeholder="Что было сегодня? Что запомнилось, что порадовало…">${esc(text)}</textarea>
+        <button class="mic small" id="nmic" aria-label="Надиктовать">${MIC}</button></div>
+      <div class="lbl">Фото</div>
+      <div class="thumbs">${thumbs}${keep.length + added.length < 4 ? `<label class="thumb add">${PIC}<span>Добавить</span><input type="file" accept="image/*" multiple hidden id="nf"></label>` : ''}</div>
+      <div class="lbl">Настроение</div>
+      <div class="moods">${[1, 2, 3, 4, 5].map(m => `<button class="mood-b m${m}${mood === m ? ' on' : ''}" data-mood="${m}" aria-label="${MOOD_NAME[m - 1]}">${moodSvg(m)}<small>${MOOD_NAME[m - 1]}</small></button>`).join('')}</div>
+      <button class="btn wide" id="nsave" style="margin-top:20px">Сохранить</button>
+    </div>`;
+    sheet.querySelector('[data-close]').onclick = close;
+    sheet.querySelector('#nmic').onclick = () => { rec = dictateInto(sheet.querySelector('#nt'), sheet.querySelector('#nmic')); };
+    const nf = sheet.querySelector('#nf');
+    if (nf) nf.onchange = e => { [...e.target.files].slice(0, 4 - keep.length - added.length).forEach(f => added.push(f)); draw(); };
+    sheet.querySelectorAll('[data-rk]').forEach(b => b.onclick = () => { keep.splice(+b.dataset.rk, 1); draw(); });
+    sheet.querySelectorAll('[data-ra]').forEach(b => b.onclick = () => { added.splice(+b.dataset.ra, 1); draw(); });
+    sheet.querySelectorAll('[data-mood]').forEach(b => b.onclick = () => { mood = mood === +b.dataset.mood ? null : +b.dataset.mood; sheet.querySelectorAll('[data-mood]').forEach(x => x.classList.toggle('on', +x.dataset.mood === mood)); });
+    sheet.querySelector('#nsave').onclick = async () => {
+      const t = sheet.querySelector('#nt').value.trim(), d = sheet.querySelector('#nd').value || todayIso();
+      if (!t && !keep.length && !added.length) { sheet.querySelector('#nt').focus(); return; }
+      const btn = sheet.querySelector('#nsave'); btn.disabled = true; btn.textContent = 'Сохраняю…';
+      const rec2 = n || { createdAt: Date.now(), photos: [] };
+      if (!rec2.id) rec2.id = DB.uid();
+      for (const old of (rec2.photos || []).filter(x => !keep.includes(x))) await DB.remove('images', old);
+      const ids = keep.slice();
+      for (const f of added) { const pid = 'diary-' + rec2.id + '-' + DB.uid().slice(0, 8); try { await saveImage(pid, f); ids.push(pid); } catch (e) { toast('Одно фото не загрузилось'); } }
+      Object.assign(rec2, { date: d, text: t, mood, photos: ids });
+      await DB.put('diary', rec2);
+      close(); toast('Сохранено');
+      if (location.hash.startsWith('#/note/')) route(); else if (location.hash === '#/diary') screenDiary(); else location.hash = '#/diary';
+    };
+  };
+  await draw();
+  if (!n) sheet.querySelector('#nt').focus();
+}
+
 /* ---------- backgrounds ---------- */
 const BGS = [
   ['night', 'Горы ночью', false],
@@ -1183,7 +1325,8 @@ async function route() {
     case 'care': return screenCare();
     case 'goals': return screenGoals();
     case 'goal': return screenGoal(parts[1]);
-    case 'diary': return screenStub('diary', 'Дневник', 'Заметки с фото появятся здесь совсем скоро.');
+    case 'diary': return screenDiary();
+    case 'note': return screenNote(parts[1]);
     case 'more': return screenMore();
     case 'balance': balMonth = monthKey(new Date()); return screenBalance();
     case 'library': return screenStub('more', 'Библиотека', 'Читалка PDF появится здесь совсем скоро.', '#/more');

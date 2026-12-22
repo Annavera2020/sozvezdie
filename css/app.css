@@ -411,6 +411,50 @@ body.locked{overflow:hidden}
 .bal-mini{display:flex;align-items:center;gap:10px}
 .wheel-mini{width:52px;height:52px;flex:none}
 
+/* diary */
+.day-group{margin-top:22px}
+.dg-h{font-family:var(--serif);font-size:21px;font-weight:600;color:var(--gold-soft);margin:0 2px 10px}
+.note-card{padding:14px;cursor:pointer}
+.note-card + .note-card{margin-top:10px}
+.nt{font-size:15.5px;line-height:1.55;white-space:pre-wrap;word-break:break-word;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden;margin-top:10px}
+.nt:first-child{margin-top:0}
+.nt.full{display:block;-webkit-line-clamp:unset;margin-top:14px}
+.nmeta{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:12.5px;color:var(--muted)}
+.nmeta span:last-child{margin-left:auto}
+.sum{border-style:dashed}
+.sum-t{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--gold)}
+.mood{display:inline-flex;align-items:center;gap:6px;font-weight:600}
+.mood svg{width:20px;height:20px}
+.mood.big{font-size:15px;margin:2px 0 6px}
+.mood.big svg{width:24px;height:24px}
+.m1{color:#8a9bd6}.m2{color:#a99ad8}.m3{color:var(--muted)}.m4{color:#e0a96a}.m5{color:#e59a6f}
+.light .m4{color:#c07a2c}.light .m5{color:#c9603c}
+.ph{display:grid;gap:4px;border-radius:14px;overflow:hidden}
+.ph img{width:100%;height:100%;object-fit:cover;display:block}
+.ph1{grid-template-columns:1fr;aspect-ratio:16/10}
+.ph2{grid-template-columns:1fr 1fr;aspect-ratio:2/1}
+.ph3{grid-template-columns:2fr 1fr;grid-template-rows:1fr 1fr;aspect-ratio:16/10}
+.ph3 img:first-child{grid-row:1/3}
+.ph4{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;aspect-ratio:1}
+.ph.big{display:flex;flex-direction:column;aspect-ratio:auto;gap:8px;border-radius:0;overflow:visible}
+.ph.big img{height:auto;border-radius:14px;cursor:zoom-in}
+.ta-wrap{position:relative}
+.ta-wrap .note{padding-right:58px}
+.mic.small{position:absolute;right:8px;bottom:10px;width:42px;height:42px;border-radius:50%}
+.mic.small svg{width:19px;height:19px}
+.thumbs{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.thumb{position:relative;width:76px;height:76px;border-radius:12px;overflow:hidden;background:var(--track)}
+.thumb img{width:100%;height:100%;object-fit:cover}
+.thumb button{position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:rgba(0,0,0,.55)}
+.thumb button svg{width:12px;height:12px;stroke:#fff;fill:none}
+.thumb.add{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border:1.5px dashed var(--line);cursor:pointer;color:var(--gold-soft);font-size:11px;font-weight:600}
+.thumb.add svg{width:22px;height:22px}
+.moods{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:8px}
+.mood-b{display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 2px;border-radius:14px;border:1.5px solid transparent}
+.mood-b svg{width:30px;height:30px}
+.mood-b small{font-size:10.5px;color:var(--muted)}
+.mood-b.on{border-color:currentColor;background:var(--track)}
+
 /* celebration */
 .celebrate{align-items:center;padding:20px}
 .cele-box{position:relative;overflow:hidden;width:100%;max-width:380px;text-align:center;padding:34px 24px 24px;border-radius:26px;
