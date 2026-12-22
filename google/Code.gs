@@ -191,65 +191,67 @@ function pull_(since, limit) {
 }
 
 /* ================= files on Google Drive ================= */
+// A file comes in parts of CHUNK bytes. Each part is kept as its own file in the "Созвездие" folder:
+// a photo or a small book is one ordinary file, a big book is "Книга.pdf (часть 1 из 3)" and so on.
 
-// Upload in parts: { s, id, type, name, size, updatedAt, offset, data (base64) }. Parts must come in order.
+// { s, id, type, name, size, updatedAt, offset, data (base64) }. Parts must come in order.
 function upload_(q) {
   if (!FILE_STORES[q.s] || !q.id) return { ok: false, error: 'bad_request' };
   const size = +q.size, offset = +q.offset || 0;
-  const bytes = Utilities.base64Decode(q.data || '');
+  if (offset % CHUNK) return { ok: false, error: 'bad_request' };
+  const total = Math.max(1, Math.ceil(size / CHUNK)), index = offset / CHUNK;
   const cache = CacheService.getScriptCache(), ck = 'up:' + q.s + ':' + q.id;
-  let session = offset === 0 ? null : cache.get(ck);
-  if (offset === 0) {
-    const res = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id', {
-      method: 'post', contentType: 'application/json; charset=UTF-8', muteHttpExceptions: true,
-      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), 'X-Upload-Content-Type': q.type || 'application/octet-stream', 'X-Upload-Content-Length': String(size) },
-      payload: JSON.stringify({ name: fileName_(q), parents: [folder_()], mimeType: q.type || 'application/octet-stream' })
-    });
-    session = res.getHeaders().Location || res.getHeaders().location;
-    if (!session) throw new Error('Drive не начал загрузку: ' + res.getResponseCode() + ' ' + res.getContentText().slice(0, 200));
-    cache.put(ck, session, 21600);
+  let ids = [];
+  if (index > 0) {
+    const saved = cache.get(ck);
+    if (!saved) return { ok: false, error: 'restart' };     // too much time passed: send the file again from the start
+    ids = JSON.parse(saved);
+    if (ids.length !== index) return { ok: false, error: 'restart' };
   }
-  if (!session) return { ok: false, error: 'restart' };    // the session expired: send the file again from the start
-  const end = offset + bytes.length - 1;
-  const res = UrlFetchApp.fetch(session, {
-    method: 'put', payload: bytes, contentType: q.type || 'application/octet-stream', muteHttpExceptions: true, followRedirects: false,
-    headers: { 'Content-Range': 'bytes ' + offset + '-' + end + '/' + size }
-  });
-  const code = res.getResponseCode();
-  if (code === 308) return { ok: true, done: false, next: end + 1 };
-  if (code !== 200 && code !== 201) { cache.remove(ck); throw new Error('Drive: ' + code + ' ' + res.getContentText().slice(0, 200)); }
+  const base = fileName_(q);
+  const name = total === 1 ? base : base + ' (часть ' + (index + 1) + ' из ' + total + ')';
+  const blob = Utilities.newBlob(Utilities.base64Decode(q.data || ''), q.type || 'application/octet-stream', name);
+  ids.push(folder_().createFile(blob).getId());
+  if (index + 1 < total) {
+    cache.put(ck, JSON.stringify(ids), 21600);
+    return { ok: true, done: false, next: offset + CHUNK };
+  }
   cache.remove(ck);
-  const driveId = JSON.parse(res.getContentText()).id;
   locked_(() => {
     const old = findFile_(q.s, q.id);
-    if (old && old.driveId && old.driveId !== driveId) trash_(old.driveId);
-    writeRows_('files', [{ id: q.s + ':' + q.id, s: q.s, fid: q.id, type: q.type, name: q.name || '', size, driveId,
-      updatedAt: +q.updatedAt || Date.now(), deleted: false }]);
+    if (old) trash_(fileIds_(old).filter(x => ids.indexOf(x) < 0));
+    writeRows_('files', [{ id: q.s + ':' + q.id, s: q.s, fid: q.id, type: q.type, name: q.name || '', size,
+      driveId: ids[0], driveIds: ids, updatedAt: +q.updatedAt || Date.now(), deleted: false }]);
   });
   return { ok: true, done: true, seq: seq_() };
 }
 
-// Download one part: { s, id, offset } → { data (base64), size, type, next }
+// One part: { s, id, offset } → { data (base64), size, type, next }
 function download_(q) {
   const f = findFile_(q.s, q.id);
-  if (!f || f.deleted || !f.driveId) return { ok: false, error: 'not_found' };
-  const offset = +q.offset || 0, end = Math.min(offset + CHUNK, f.size) - 1;
-  const res = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + f.driveId + '?alt=media', {
-    muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), Range: 'bytes=' + offset + '-' + end }
-  });
-  const code = res.getResponseCode();
-  if (code !== 200 && code !== 206) return { ok: false, error: code === 404 ? 'not_found' : 'drive', message: String(code) };
-  return { ok: true, data: Utilities.base64Encode(res.getContent()), size: f.size, type: f.type, next: end + 1 < f.size ? end + 1 : null };
+  if (!f || f.deleted) return { ok: false, error: 'not_found' };
+  const ids = fileIds_(f), offset = +q.offset || 0, index = Math.floor(offset / CHUNK);
+  if (!ids[index]) return { ok: false, error: 'not_found' };
+  let bytes;
+  try {
+    const file = DriveApp.getFileById(ids[index]);
+    if (file.isTrashed()) return { ok: false, error: 'not_found' };
+    bytes = file.getBlob().getBytes();
+  } catch (e) { return { ok: false, error: 'not_found' }; }
+  const next = offset + bytes.length < f.size ? offset + bytes.length : null;
+  return { ok: true, data: Utilities.base64Encode(bytes), size: f.size, type: f.type, next };
 }
 
 // Called from push_, which already holds the lock.
 function deleteFile_(s, r) {
   const f = findFile_(s, r.id);
   if (!f || f.deleted) return;
-  if (f.driveId) trash_(f.driveId);
+  trash_(fileIds_(f));
   f.deleted = true; f.updatedAt = +r.updatedAt || Date.now();
   writeRows_('files', [f]);
 }
+
+function fileIds_(f) { return f.driveIds || (f.driveId ? [f.driveId] : []); }
 
 function findFile_(s, id) {
   const sh = SpreadsheetApp.getActive().getSheetByName(SHEETS.files.name);
@@ -260,11 +262,8 @@ function findFile_(s, id) {
   return null;
 }
 
-function trash_(driveId) {
-  UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + driveId, {
-    method: 'patch', contentType: 'application/json', payload: JSON.stringify({ trashed: true }), muteHttpExceptions: true,
-    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }
-  });
+function trash_(ids) {
+  ids.forEach(id => { try { DriveApp.getFileById(id).setTrashed(true); } catch (e) { /* already gone */ } });
 }
 
 function fileName_(q) {
@@ -272,26 +271,16 @@ function fileName_(q) {
   return q.id + '.jpg';
 }
 
-// The "Созвездие" folder on the student's Drive (created by this script, so the script may use it).
+// The "Созвездие — фото и книги" folder on the student's Drive.
 function folder_() {
   const p = props_(), sid = SpreadsheetApp.getActive().getId();
-  let id = p.getProperty('folderFor') === sid ? p.getProperty('folder') : null;
+  const id = p.getProperty('folderFor') === sid ? p.getProperty('folder') : null;
   if (id) {
-    const chk = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + id + '?fields=trashed', {
-      muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } });
-    if (chk.getResponseCode() !== 200 || JSON.parse(chk.getContentText()).trashed) id = null;
+    try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) { /* removed: make a new one */ }
   }
-  if (!id) {
-    const res = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files?fields=id', {
-      method: 'post', contentType: 'application/json; charset=UTF-8', muteHttpExceptions: true,
-      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
-      payload: JSON.stringify({ name: 'Созвездие — фото и книги', mimeType: 'application/vnd.google-apps.folder' })
-    });
-    if (res.getResponseCode() !== 200) throw new Error('Не получилось создать папку: ' + res.getContentText().slice(0, 200));
-    id = JSON.parse(res.getContentText()).id;
-    p.setProperties({ folder: id, folderFor: sid });
-  }
-  return id;
+  const f = DriveApp.createFolder('Созвездие — фото и книги');
+  p.setProperties({ folder: f.getId(), folderFor: sid });
+  return f;
 }
 
 /* ================= helpers ================= */
