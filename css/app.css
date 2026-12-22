@@ -59,6 +59,33 @@ body.light{
   --fill:#8c80dd;
   --water:#9fb8f0;
 }
+/* light backgrounds, colour theme «Слива» (chosen in Settings) */
+body.light.plum{
+  --night:#f3ebf1;
+  --glass:rgba(255,255,255,.56);
+  --glass-2:rgba(255,255,255,.48);
+  --line:rgba(125,74,140,.25);
+  --line-soft:rgba(90,50,100,.10);
+  --gold:#7d4a8c;
+  --gold-soft:#6a3a7a;
+  --peach:#eaa9cb;
+  --text:#2e2858;
+  --muted:#6b6490;
+  --panel:rgba(255,255,255,.84);
+  --panel-2:rgba(255,255,255,.62);
+  --sheet-bg:#fbf7fa;
+  --chk-line:rgba(125,74,140,.45);
+  --btn1:#f6c1b0;--btn2:#eaa9cb;--btn-ink:#3a2448;
+  --star:#d9a55a;
+  --fill:#b07ab8;
+  --water:#b9a6e6;
+}
+.light.plum .tab.on{background:rgba(234,169,203,.3)}
+.light.plum .cover-stub{background:radial-gradient(circle at 60% 35%,rgba(227,194,127,.35),transparent 60%),linear-gradient(160deg,#f6e2ea,#ece2f3)}
+.accents{display:flex;gap:8px;margin-top:14px}
+.accents button{flex:1;display:flex;align-items:center;justify-content:center;gap:8px;padding:10px;border-radius:14px;border:1.5px solid var(--line-soft);font-size:14px;font-weight:600}
+.accents button.on{border-color:var(--gold);box-shadow:0 0 0 3px var(--track)}
+.accents i{width:18px;height:18px;border-radius:50%}
 [data-bg=sea] .bg{background-image:url(../img/bg-sea-phone.jpg)}
 [data-bg=dunes] .bg{background-image:url(../img/bg-dunes-phone.jpg)}
 [data-bg=aurora] .bg{background-image:url(../img/bg-aurora-phone.jpg)}
@@ -248,6 +275,25 @@ h1 em{font-style:normal;color:var(--gold-soft)}
 .size span{grid-row:1/3;grid-column:2;align-self:center;font-weight:600;color:var(--gold-soft)}
 .size.on{border-color:var(--gold);box-shadow:0 0 0 3px var(--track)}
 .link{display:block;margin:12px auto 0;color:var(--gold);font-size:14px;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+
+.search-row{display:flex;gap:8px}
+.search-row .field{flex:1;min-width:0}
+.mic{flex:none;width:50px;border-radius:14px;display:grid;place-items:center;color:var(--btn-ink);background:linear-gradient(160deg,var(--btn1),var(--btn2))}
+.mic svg{width:22px;height:22px}
+.mic.big{width:96px;height:96px;border-radius:50%;margin:20px auto 10px}
+.mic.big svg{width:40px;height:40px}
+.mic.on{animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(200,188,246,.6)}50%{box-shadow:0 0 0 18px rgba(200,188,246,0)}}
+.said{text-align:center;color:var(--muted);font-size:15px;min-height:46px;margin:6px 4px 16px}
+.said.live{color:var(--text);font-size:18px;font-weight:600}
+.voice-btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.voice-btns .btn-ghost{display:flex;align-items:center;justify-content:center;gap:6px;font-size:14px}
+.voice-btns svg{width:16px;height:16px}
+.vitem{flex:1;display:flex;align-items:center;gap:10px;text-align:left;min-width:0}
+.vitem span{flex:1;font-size:15px;min-width:0}
+.vitem span small{display:block;font-size:12px;color:var(--muted);margin-top:2px}
+.vitem b{font-size:15px;font-weight:600;color:var(--gold-soft);white-space:nowrap}
+.vitem b small{font-size:11px;color:var(--muted);font-weight:500}
 
 /* bottom sheet */
 body.locked{overflow:hidden}

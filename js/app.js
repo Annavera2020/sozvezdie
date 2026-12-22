@@ -36,6 +36,7 @@ const I = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'
 };
 const svg = (k, sw = 1.6) => `<svg viewBox="0 0 24 24" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${I[k]}</svg>`;
+const MIC = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>`;
 const brand = `<div class="brand"><svg viewBox="0 0 24 24"><path d="${STAR_PATH}"/></svg>СОЗВЕЗДИЕ</div>`;
 const CHECK_STAR = `<svg viewBox="0 0 24 24" fill="#1b1a2e"><path d="M12 1l2.8 8.2L23 12l-8.2 2.8L12 23l-2.8-8.2L1 12l8.2-2.8z"/></svg>`;
 
@@ -285,6 +286,71 @@ function bindFood(rerender) {
   });
 }
 
+/* ---------- voice: "два яйца, тарелка борща и кусок хлеба" -> items ---------- */
+// Works offline: plain word matching against the reference. Speech-to-text itself is the browser's (needs internet).
+const NUMW = { один: 1, одна: 1, одну: 1, одно: 1, два: 2, две: 2, три: 3, четыре: 4, пять: 5, шесть: 6, семь: 7, восемь: 8, девять: 9, десять: 10,
+  пол: 0.5, половина: 0.5, половину: 0.5, половинка: 0.5, половинку: 0.5, полтора: 1.5, полторы: 1.5, пара: 2, пару: 2, парочку: 2 };
+const MEASURE = /^(тарелк|миск|порци|кус|ломт|ломоч|ложк|ложеч|стакан|чашк|кружк|горст|штук|шт$|банк|баноч|бокал|пачк|дольк|долек|початок|полоск|филе$|шарик|батончик)/;
+const STOP = new Set(['я', 'ел', 'ела', 'съел', 'съела', 'съели', 'выпил', 'выпила', 'попил', 'попила', 'поел', 'поела', 'кушала', 'кушал', 'на', 'в', 'с', 'со', 'и', 'а', 'еще', 'ещё',
+  'немного', 'чуть', 'утром', 'вечером', 'днем', 'днём', 'был', 'была', 'было', 'это', 'завтрак', 'обед', 'ужин', 'перекус', 'сегодня', 'вчера', 'грамм', 'граммов', 'грамма', 'г', 'гр', 'штуки', 'целую', 'целый', 'целая']);
+const SYN = [[/^картош|^картофан/, 'картофель'], [/^яичниц|^глазун/, 'яйцо жареное'], [/^овсянк|^геркулес|^овсян/, 'овсянка'], [/^чаю$|^чая$|^чаек|^чаёк/, 'чай'],
+  [/^колбас/, 'колбаса'], [/^сосис/, 'сосиски'], [/^макарош|^спагет/, 'макароны'], [/^шоколадк/, 'шоколад молочный'], [/^морожен/, 'мороженое'],
+  [/^курочк|^куриц/, 'курица'], [/^котлет/, 'котлета'], [/^блинч/, 'блины'], [/^кофе|^кофей/, 'кофе'], [/^творож/, 'творог'], [/^пицц/, 'пицца']];
+const PREF = ['Гречка варёная', 'Рис белый варёный', 'Макароны варёные', 'Картофель варёный', 'Хлеб белый', 'Молоко 3,2%', 'Творог 5%', 'Сыр твёрдый (чеддер)',
+  'Яйцо варёное', 'Курица гриль (грудка)', 'Чай без сахара', 'Кофе чёрный', 'Масло подсолнечное', 'Овсянка на молоке', 'Котлета / мясной рулет (говядина)', 'Шоколад молочный',
+  'Овощной салат с маслом (помидоры, огурцы)', 'Картофельное пюре', 'Сосиски'];
+const stem = w => w.slice(0, Math.max(3, Math.min(4, w.length - 1)));
+const words = t => norm(t).replace(/[^a-zа-я0-9.,\s-]/g, ' ').split(/\s+/).filter(Boolean);
+function parseFood(text, pool) {
+  const parts = norm(text).split(/[,;.!?]|\s+и\s+|\s+плюс\s+|\s+ещ[её]\s+|\s+а также\s+|\s+потом\s+|\s+и ещ[её]\s+/).map(x => x.trim()).filter(Boolean);
+  const found = [], missed = [];
+  for (const part of parts) {
+    let qty = null, size = null, grams = null; const toks = [];
+    const ws = words(part);
+    for (let i = 0; i < ws.length; i++) {
+      let w = ws[i];
+      const n = parseFloat(w.replace(',', '.'));
+      if (!isNaN(n) && /^\d/.test(w)) {
+        if (/^(г|гр|грамм)/.test(ws[i + 1] || '')) { grams = n; i++; } else qty = n;
+        continue;
+      }
+      if (NUMW[w] != null) { qty = NUMW[w]; continue; }
+      if (/^пол[а-я]{4,}/.test(w) && !/^полез|^полент|^полн/.test(w)) { qty = 0.5; w = w.slice(3); }
+      if (/^маленьк|^небольш/.test(w)) { size = 0; continue; }
+      if (/^больш|^огромн/.test(w)) { size = 2; continue; }
+      if (MEASURE.test(w) || STOP.has(w)) continue;
+      const syn = SYN.find(([re]) => re.test(w));
+      if (syn) toks.push(...syn[1].split(' ')); else if (w.length >= 3) toks.push(w);
+    }
+    // one part may hold several foods ("гречка с котлетой", "кофе с молоком"): match, remove matched words, repeat
+    let rest = toks.slice(), first = true, any = false;
+    while (rest.length) {
+      const st = rest.map(stem);
+      let best = null, bestScore = 0, bestHit = [];
+      for (const f of pool) {
+        const fw = words(f.n).filter(x => x.length >= 3);
+        const hitIdx = st.map((t, k) => fw.some(x => x.startsWith(t)) ? k : -1).filter(k => k >= 0);
+        const hit = hitIdx.length; if (!hit) continue;
+        const score = hit * 10 - (fw.length - hit) * 2 + (PREF.includes(f.n) ? 8 : 0) + (f.my ? 3 : 0) + (hitIdx[0] === 0 ? 1 : 0);
+        if (score > bestScore) { best = f; bestScore = score; bestHit = hitIdx; }
+      }
+      if (!best || bestScore < 6) { if (!any) missed.push(part); else if (rest.some(w => w.length >= 4)) missed.push(rest.join(' ')); break; }
+      rest = rest.filter((w, k) => !bestHit.includes(k));
+      const f = best; any = true;
+      let g, label, amount;
+      if (!first && /^(Молоко|Сливки)/.test(f.n)) { g = 30; label = 'немного · 30 г'; amount = { grams: 30 }; }
+      else if (first && grams) { g = grams; label = num(g) + ' г'; amount = { grams }; }
+      else if (f.cnt) { const q = first && qty || 1; g = q * f.g; label = fmtQty(q) + ' ' + f.u + ' · ' + num(g) + ' г'; amount = { qty: q }; }
+      else if (first && qty && qty !== 1) { g = qty * f.g; label = fmtQty(qty) + ' × ' + f.u + ' · ' + num(g) + ' г'; amount = { grams: g }; }
+      else { const sz = first && size != null ? size : 1; g = SIZES[sz][1] * f.g; label = SIZES[sz][0].toLowerCase() + ' ' + f.u + ' · ' + num(g) + ' г'; amount = { size: sz }; }
+      found.push({ f, said: part, grams: g, kcal: Math.round(g * f.k / 100), label, amount });
+      first = false;
+    }
+  }
+  return { found, missed };
+}
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+
 const addMeal = (meal, rec) => DB.put('meals', Object.assign({ date: sel, meal, createdAt: Date.now() }, rec));
 
 /* bottom sheet: quick marks, repeat yesterday, recent, search -> portion */
@@ -312,10 +378,12 @@ async function openFoodSheet(meal, done) {
   /* --- main view --- */
   function mainView(q = '') {
     sheet.innerHTML = `<div class="sheet-box">${head(mealLabel)}
-      <input class="field" id="fq" placeholder="Найти: гречка, салат, борщ…" value="${esc(q)}" autocomplete="off" enterkeyhint="search">
+      <div class="search-row"><input class="field" id="fq" placeholder="Найти: гречка, салат, борщ…" value="${esc(q)}" autocomplete="off" enterkeyhint="search">
+        <button class="mic" id="mic" aria-label="Сказать голосом">${MIC}</button></div>
       <div id="fbody"></div>
     </div>`;
     wire();
+    sheet.querySelector('#mic').onclick = () => listenView();
     const inp = sheet.querySelector('#fq');
     inp.oninput = () => body(inp.value);   // only the lower part changes, so the keyboard stays open
     body(q);
@@ -398,7 +466,7 @@ async function openFoodSheet(meal, done) {
       sheet.querySelector('#ok').onclick = async () => {
         const r2 = calc(); if (!(r2.g > 0)) return;
         const ref = { n: f.n, k: f.k, u: f.u, g: f.g, cnt: f.cnt, a: f.a, my: f.my, c: f.c };
-        if (pick) return pick({ name: f.n, grams: r2.g, kcal: r2.kcal, label: r2.label, approx: !!f.a });
+        if (pick) return pick({ name: f.n, grams: r2.g, kcal: r2.kcal, kcal100: f.k, label: r2.label, approx: !!f.a, ref, amount: r2.amount, f });
         await addMeal(meal, { name: f.n, grams: r2.g, kcal100: f.k, kcal: r2.kcal, approx: !!f.a, label: r2.label, ref, amount: r2.amount });
         finish();
       };
@@ -474,6 +542,68 @@ async function openFoodSheet(meal, done) {
         back: () => pickProduct(dish, back), pick: item => { dish.items.push(item); dishView(dish, back); } }));
     };
     inp.oninput = list;
+  }
+
+  /* --- voice: listen, then confirm what was understood --- */
+  function listenView() {
+    if (!SpeechRec) {
+      toast('Этот браузер не умеет слушать — нажмите микрофон на клавиатуре');
+      return confirmView('', true);
+    }
+    if (!navigator.onLine) { toast('Для голоса нужен интернет'); return; }
+    let text = '', done = false;
+    sheet.innerHTML = `<div class="sheet-box">${head('Скажите, что съели', () => { done = true; try { rec.abort(); } catch (e) {} mainView(); })}
+      <button class="mic big on" id="stop" aria-label="Готово">${MIC}</button>
+      <p class="said" id="said">Например: «два яйца, тарелка борща и кусок хлеба»</p>
+      <button class="btn wide" id="stopb">Готово</button></div>`;
+    const rec = new SpeechRec();
+    rec.lang = 'ru-RU'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+    wire(() => { done = true; try { rec.abort(); } catch (e) {} mainView(); });
+    const said = sheet.querySelector('#said');
+    rec.onresult = e => { text = [...e.results].map(r => r[0].transcript).join(' '); said.textContent = text; said.classList.add('live'); };
+    rec.onerror = e => {
+      done = true;
+      const m = { 'not-allowed': 'Разрешите приложению доступ к микрофону', 'service-not-allowed': 'Разрешите приложению доступ к микрофону',
+        network: 'Нет интернета — голос не распознать', 'no-speech': 'Ничего не услышала, попробуйте ещё раз', 'audio-capture': 'Микрофон не найден' }[e.error];
+      if (e.error !== 'aborted') { toast(m || 'Не получилось распознать'); confirmView(text, true); }
+    };
+    rec.onend = () => { if (!done) { done = true; confirmView(text, !text); } };
+    const stop = () => { try { rec.stop(); } catch (e) {} };
+    sheet.querySelector('#stop').onclick = stop; sheet.querySelector('#stopb').onclick = stop;
+    try { rec.start(); } catch (e) { done = true; toast('Не получилось включить микрофон'); confirmView('', true); }
+  }
+  function confirmView(text, typing) {
+    const { found, missed } = text ? parseFood(text, [...mine, ...FOODS]) : { found: [], missed: [] };
+    const items = found.map(x => ({ name: x.f.n, grams: x.grams, kcal: x.kcal, kcal100: x.f.k, approx: !!x.f.a, label: x.label,
+      ref: { n: x.f.n, k: x.f.k, u: x.f.u, g: x.f.g, cnt: x.f.cnt, a: x.f.a, my: x.f.my, c: x.f.c }, amount: x.amount, f: x.f, said: x.said }));
+    const draw = () => {
+      const tk = items.reduce((s, x) => s + x.kcal, 0);
+      sheet.innerHTML = `<div class="sheet-box">${head(text ? 'Проверьте' : 'Напишите, что съели', () => mainView())}
+        <label class="lbl">${text ? 'Я услышала' : 'Можно одной фразой'}<textarea class="note" id="vt" rows="2" placeholder="два яйца, тарелка борща и кусок хлеба">${esc(text)}</textarea></label>
+        <div class="voice-btns"><button class="btn-ghost" id="reparse">Разобрать ${text ? 'заново' : ''}</button><button class="btn-ghost" id="again">${MIC} Сказать ещё раз</button></div>
+        ${items.length ? `<div class="sec-t">Нашла</div><div class="results">${items.map((x, i) => `<div class="res"><button class="vitem" data-v="${i}"><span>${esc(x.name)}<small>${esc(x.label)}</small></span>
+            <b>${x.approx ? '≈ ' : ''}${num(x.kcal)}<small> ккал</small></b></button><button class="del" data-vd="${i}" aria-label="Убрать">${svg('x', 2)}</button></div>`).join('')}</div>
+            <p class="hint">Нажмите на строку, чтобы поправить порцию.</p>` : text ? '<p class="hint">Ничего из справочника не узнала.</p>' : ''}
+        ${missed.length ? `<div class="sec-t">Не нашла</div>${missed.map((m, i) => `<button class="res" data-m="${i}"><span>«${esc(m)}»<small>найти вручную или собрать как своё</small></span><b>›</b></button>`).join('')}` : ''}
+        ${items.length ? `<button class="btn wide" id="addall" style="margin-top:16px">Добавить всё в «${mealAcc}» · ≈ ${num(tk)} ккал</button>` : ''}
+      </div>`;
+      wire(() => mainView());
+      sheet.querySelector('#reparse').onclick = () => confirmView(sheet.querySelector('#vt').value.trim(), true);
+      sheet.querySelector('#again').onclick = () => listenView();
+      sheet.querySelectorAll('[data-vd]').forEach(b => b.onclick = () => { items.splice(+b.dataset.vd, 1); draw(); });
+      sheet.querySelectorAll('[data-v]').forEach(b => b.onclick = () => {
+        const i = +b.dataset.v, x = items[i];
+        portionView(x.f, { back: draw, preset: x.amount, pick: it => { items[i] = Object.assign({}, x, it); draw(); } });
+      });
+      sheet.querySelectorAll('[data-m]').forEach(b => b.onclick = () => mainView(missed[+b.dataset.m]));
+      const aa = sheet.querySelector('#addall');
+      if (aa) aa.onclick = async () => {
+        for (const x of items) await addMeal(meal, { name: x.name, grams: x.grams, kcal100: x.kcal100, kcal: x.kcal, approx: x.approx, label: x.label, ref: x.ref, amount: x.amount });
+        finish(items.length > 1 ? 'Добавлено: ' + items.length : 'Добавлено');
+      };
+      if (typing && !text) sheet.querySelector('#vt').focus();
+    };
+    draw();
   }
 
   mainView();
@@ -883,6 +1013,12 @@ const BGS = [
   ['aurora', 'Северное сияние', true],
   ['nebula', 'Туманность', true]
 ];
+let accent = 'indigo';   // colour theme for the light backgrounds: 'indigo' | 'plum'
+function applyAccent(a) {
+  accent = a === 'plum' ? 'plum' : 'indigo';
+  document.body.classList.toggle('plum', accent === 'plum');
+  try { localStorage.setItem('sz-accent', accent); } catch (e) {}
+}
 function applyBg(k) {
   const bg = BGS.find(b => b[0] === k) || BGS[0];
   document.body.dataset.bg = bg[0];
@@ -904,7 +1040,10 @@ function screenSettings() {
         <button class="btn" type="submit">Сохранить</button></form></div>
     <div class="card"><div class="label">Фон</div>
       <div class="bgs">${BGS.map(([k, l]) => `<button class="${document.body.dataset.bg === k ? 'on' : ''}" data-bgk="${k}">
-        <img src="img/bg-${k}-thumb.jpg" alt="" loading="lazy">${l}</button>`).join('')}</div></div>
+        <img src="img/bg-${k}-thumb.jpg" alt="" loading="lazy">${l}</button>`).join('')}</div>
+      <p class="hint" style="margin-top:14px">Цвета для светлых фонов:</p>
+      <div class="accents"><button data-acc="indigo" class="${accent === 'indigo' ? 'on' : ''}"><i style="background:linear-gradient(160deg,#c8bcf6,#f3c6dc)"></i>Индиго</button>
+        <button data-acc="plum" class="${accent === 'plum' ? 'on' : ''}"><i style="background:linear-gradient(160deg,#f6c1b0,#eaa9cb)"></i>Слива</button></div></div>
     <div class="card"><div class="label">Цели</div>
       <label class="row">Сон, часов<select id="g-sleep">${opts([6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10], goals.sleep, v => String(v).replace('.', ','))}</select></label>
       <label class="row">Вода, стаканов в день<select id="g-water">${opts([4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16], goals.water)}</select></label>
@@ -926,6 +1065,11 @@ function screenSettings() {
   };
   [0, 1, 2].forEach(i => view.querySelector('#q' + i).onchange = async e => {
     goals.quick = goals.quick.slice(); goals.quick[i] = +e.target.value; await DB.setSetting('goals', goals); toast('Сохранено');
+  });
+  view.querySelectorAll('[data-acc]').forEach(b => b.onclick = async () => {
+    applyAccent(b.dataset.acc); await DB.setSetting('accent', accent);
+    view.querySelectorAll('[data-acc]').forEach(x => x.classList.toggle('on', x === b));
+    if (!document.body.classList.contains('light')) toast('Будет видно на светлом фоне');
   });
   view.querySelectorAll('[data-bgk]').forEach(b => b.onclick = async () => {
     applyBg(b.dataset.bgk); await DB.setSetting('bg', b.dataset.bgk);
@@ -1000,7 +1144,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 }
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 
-migrateSleep().catch(() => {}).then(() => Promise.all([DB.getSetting('name', ''), DB.getSetting('goals', null), DB.getSetting('bg', 'night'), DB.getSetting('spheres', null)]).then(([n, g, bg, sp]) => {
+migrateSleep().catch(() => {}).then(() => Promise.all([DB.getSetting('name', ''), DB.getSetting('goals', null), DB.getSetting('bg', 'night'), DB.getSetting('spheres', null), DB.getSetting('accent', 'indigo')]).then(([n, g, bg, sp, ac]) => {
+  applyAccent(ac);
   if (sp && sp.length === 8) sphereNames = sp;
   name = n; if (g) goals = Object.assign(goals, g); if (!Array.isArray(goals.quick)) goals.quick = [300, 500, 800]; applyBg(bg); route();
 }));

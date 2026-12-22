@@ -19,7 +19,7 @@
 <body>
 <script>
   // apply the chosen background before the first paint, so there is no flash of the night theme
-  try { var b = localStorage.getItem('sz-bg'); if (b) { document.body.dataset.bg = b; if (b !== 'night') document.body.classList.add('light'); } } catch (e) {}
+  try { var b = localStorage.getItem('sz-bg'); if (b) { document.body.dataset.bg = b; if (b !== 'night') document.body.classList.add('light'); } if (localStorage.getItem('sz-accent') === 'plum') document.body.classList.add('plum'); } catch (e) {}
 </script>
 <div class="bg"></div>
 <nav class="side" id="side"></nav>
