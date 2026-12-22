@@ -572,4 +572,4 @@ body.light .sync-st.warn,body.light .sync-err{color:#b4485a}
 .pitem .pgr{display:flex;align-items:center;gap:4px;font-size:13px;color:var(--muted)}
 .pitem b{white-space:nowrap;font-size:14px}
 .steps{padding-left:20px;margin:8px 0 0}.steps li{margin:3px 0}.steps a{color:inherit;text-decoration:underline}
-
+.help-link{color:inherit;text-decoration:underline}
