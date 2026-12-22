@@ -175,34 +175,32 @@ async function migrateSleep() {
   await DB.setSetting('sleepModel', 2);
 }
 
-// arc gauge with ticks: fills up to the hours slept, a gold notch marks the goal
+// half-circle gauge: thick band filled up to the hours slept, ticks on the band, knob at the end
 function sleepArc(m, goal, n) {
-  const W = 280, H = 190, cx = 140, cy = 150, r = 108, a0 = 205, a1 = -25;   // degrees, clockwise sweep from left to right
-  const max = Math.max(goal * 1.25, m || 0);
-  const ang = v => a0 - (a0 - a1) * Math.min(1, v / max);
-  const pt = (deg, rr) => [cx + rr * Math.cos(deg * Math.PI / 180), cy - rr * Math.sin(deg * Math.PI / 180)];
-  const arc = (from, to, rr) => { const [x0, y0] = pt(from, rr), [x1, y1] = pt(to, rr); const large = from - to > 180 ? 1 : 0; return `M${x0.toFixed(1)} ${y0.toFixed(1)} A${rr} ${rr} 0 ${large} 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`; };
+  const W = 300, H = 178, cx = 150, cy = 158, r = 118, band = 26;
+  const max = goal + 2 * 60;                       // the scale runs to goal + 2 h
+  const frac = v => Math.min(1, Math.max(0, v / max));
+  const pt = (f, rr) => { const a = Math.PI * (1 - f); return [cx + rr * Math.cos(a), cy - rr * Math.sin(a)]; };   // f: 0 = left, 1 = right
+  const arc = (f0, f1, rr) => { const [x0, y0] = pt(f0, rr), [x1, y1] = pt(f1, rr); return `M${x0.toFixed(1)} ${y0.toFixed(1)} A${rr} ${rr} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`; };
+  const fm = m == null ? 0 : frac(m);
   let ticks = '';
-  for (let i = 0; i <= 40; i++) {
-    const d = a0 - (a0 - a1) * i / 40, big = i % 5 === 0;
-    const [x0, y0] = pt(d, r + 13), [x1, y1] = pt(d, r + (big ? 22 : 18));
-    ticks += `<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" class="tick${big ? ' big' : ''}"/>`;
+  for (let i = 0; i <= 50; i++) {
+    const f = i / 50, big = i % 5 === 0, on = f <= fm;
+    const [x0, y0] = pt(f, r - band / 2 + 2), [x1, y1] = pt(f, r - band / 2 + (big ? 11 : 7));
+    ticks += `<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" class="tk${on ? ' on' : ''}${big ? ' big' : ''}"/>`;
   }
-  const g = ang(goal), [gx0, gy0] = pt(g, r - 12), [gx1, gy1] = pt(g, r + 24);
+  const fg = frac(goal), [gx0, gy0] = pt(fg, r + band / 2 + 3), [gx1, gy1] = pt(fg, r + band / 2 + 12);
   const reached = m != null && m >= goal;
-  const fill = m == null ? '' : `<path d="${arc(a0, ang(m), r)}" class="arc-fill${reached ? ' ok' : ''}"/>`;
-  const [kx, ky] = m == null ? [0, 0] : pt(ang(m), r);
+  const [kx, ky] = pt(fm, r);
   return `<div class="gauge"><svg viewBox="0 0 ${W} ${H}">
-      <defs><linearGradient id="arcg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" class="s1"/><stop offset="1" class="s2"/></linearGradient></defs>
+      <path d="${arc(0, 1, r)}" class="arc-track" stroke-width="${band}"/>
+      ${m == null ? '' : `<path d="${arc(0, fm, r)}" class="arc-fill" stroke-width="${band}"/>`}
       ${ticks}
-      <path d="${arc(a0, a1, r)}" class="arc-track"/>
-      ${fill}
       <line x1="${gx0.toFixed(1)}" y1="${gy0.toFixed(1)}" x2="${gx1.toFixed(1)}" y2="${gy1.toFixed(1)}" class="goal-mark"/>
-      ${m == null ? '' : `<circle cx="${kx.toFixed(1)}" cy="${ky.toFixed(1)}" r="9" class="knob"/>`}
+      ${m == null ? '' : `<circle cx="${kx.toFixed(1)}" cy="${ky.toFixed(1)}" r="13" class="knob-ring"/><circle cx="${kx.toFixed(1)}" cy="${ky.toFixed(1)}" r="7" class="knob"/>`}
     </svg>
-    <div class="gauge-c"><b>${m == null ? '—' : fmtDur(m)}</b><small>${n.bed && n.wake ? n.bed + ' – ' + n.wake : 'цель ' + String(goals.sleep).replace('.', ',') + ' ч'}</small></div>
-    <span class="g-ico moon">${svg('moon')}</span><span class="g-ico sun">${svg('sun')}</span>
-    ${reached ? '<span class="g-ok">Цель ✦</span>' : ''}
+    <div class="gauge-c"><b>${m == null ? '—' : fmtDur(m)}</b></div>
+    <div class="gauge-t">${n.bed && n.wake ? n.bed + ' – ' + n.wake : 'отметьте подъём и отбой'}</div>
   </div>`;
 }
 
@@ -945,18 +943,29 @@ async function getScores(k) { const r = await DB.get('balance', 'balance-' + k);
 function avgOf(sc) { const v = SPHERE_KEYS.map(k => sc[k]).filter(Boolean); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; }
 const fmt1 = x => x.toFixed(1).replace('.', ',');
 
-// star of rays: each sphere is a ray, longer = higher score
-function starSvg(sc, big) {
-  const S = big ? 300 : 60, c = S / 2, r0 = big ? 22 : 5, step = big ? 9.6 : 2.3;
-  let s = '';
+// wheel: 8 coloured sectors, each filled ring by ring up to the score; a badge with the score sits on the edge
+const SPH_COL = ['#7fd6c4', '#f5b07a', '#f19bb0', '#c59bf0', '#8fb0f5', '#7cc8ef', '#c7d97a', '#f3c879'];
+const SPH_TXT_DARK = ['#8fe0cf', '#f7bc8e', '#f4aabd', '#cfaaf3', '#a3bff7', '#93d2f1', '#d1e08f', '#f5d08f'];
+const SPH_TXT_LIGHT = ['#2f8f7f', '#b8662a', '#b34766', '#7b48b5', '#3e62b8', '#2b7fae', '#6f8a1f', '#a87418'];
+let balSel = null;
+function starSvg(sc, big, selIdx) {
+  const S = big ? 320 : 60, c = S / 2, r0 = big ? 52 : 10, r1 = big ? 128 : 29, step = (r1 - r0) / 10, gap = big ? 1.2 : 2;
+  const P = (deg, rr) => { const a = (deg - 90) * Math.PI / 180; return [c + rr * Math.cos(a), c + rr * Math.sin(a)]; };
+  const sector = (a0, a1, ra, rb) => {
+    const [x0, y0] = P(a0, rb), [x1, y1] = P(a1, rb), [x2, y2] = P(a1, ra), [x3, y3] = P(a0, ra);
+    return `M${x0.toFixed(1)} ${y0.toFixed(1)} A${rb} ${rb} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)} L${x2.toFixed(1)} ${y2.toFixed(1)} A${ra} ${ra} 0 0 0 ${x3.toFixed(1)} ${y3.toFixed(1)}Z`;
+  };
+  let s = '', badges = '';
   SPHERE_KEYS.forEach((k, i) => {
-    const a = -Math.PI / 2 + i * Math.PI / 4, v = sc[k] || 0;
-    const full = r0 + 10 * step, r = r0 + v * step;
-    s += `<line x1="${c + r0 * Math.cos(a)}" y1="${c + r0 * Math.sin(a)}" x2="${c + full * Math.cos(a)}" y2="${c + full * Math.sin(a)}" class="ray-bg" stroke-width="${big ? 10 : 3}" stroke-linecap="round"/>`;
-    if (v) s += `<line x1="${c + r0 * Math.cos(a)}" y1="${c + r0 * Math.sin(a)}" x2="${c + r * Math.cos(a)}" y2="${c + r * Math.sin(a)}" class="ray" stroke-width="${big ? 10 : 3}" stroke-linecap="round"/>`;
-    if (big && v) s += `<circle cx="${c + r * Math.cos(a)}" cy="${c + r * Math.sin(a)}" r="11" class="ray-dot"/><text x="${c + r * Math.cos(a)}" y="${c + r * Math.sin(a) + 4}" class="ray-num">${v}</text>`;
+    const a0 = i * 45 - 22.5 + gap / 2, a1 = i * 45 + 22.5 - gap / 2, v = sc[k] || 0;
+    s += `<path d="${sector(a0, a1, r0, r1)}" class="sec-bg"/>`;
+    if (v) {
+      s += `<path d="${sector(a0, a1, r0, r0 + v * step)}" fill="${SPH_COL[i]}" class="sec${i === selIdx ? ' sel' : ''}"/>`;
+      if (big) for (let n = 1; n < v; n++) { const rr = r0 + n * step, [x0, y0] = P(a0 + 1, rr), [x1, y1] = P(a1 - 1, rr); s += `<path d="M${x0.toFixed(1)} ${y0.toFixed(1)} A${rr} ${rr} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)}" class="ring-line"/>`; }
+      if (big) { const [bx, by] = P(i * 45, r0 + v * step - 1); badges += `<circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="13" fill="${SPH_COL[i]}" class="badge-c"/><text x="${bx.toFixed(1)}" y="${(by + 4.5).toFixed(1)}" class="badge-t">${v}</text>`; }
+    }
   });
-  return `<svg viewBox="0 0 ${S} ${S}" class="${big ? 'wheel' : 'wheel-mini'}">${s}<circle cx="${c}" cy="${c}" r="${big ? 17 : 4}" class="ray-core"/></svg>`;
+  return `<svg viewBox="0 0 ${S} ${S}" class="${big ? 'wheel' : 'wheel-mini'}" ${big ? 'id="wheel"' : ''}>${s}<circle cx="${c}" cy="${c}" r="${r0 - (big ? 4 : 2)}" class="ray-core"/>${badges}</svg>`;
 }
 
 async function screenBalance() {
@@ -988,10 +997,11 @@ async function screenBalance() {
       <button class="arrow" data-m="1" aria-label="Следующий месяц" ${balMonth >= cur ? 'disabled' : ''}>${svg('right', 2)}</button>
     </div>
     <div class="card wheel-card">
-      <div class="wheel-wrap">${starSvg(sc, true)}
+      <div class="wheel-wrap">${starSvg(sc, true, balSel)}
         <div class="wheel-avg"><b>${avg == null ? '—' : fmt1(avg)}</b><small>из 10</small></div>
-        ${SPHERE_KEYS.map((k, i) => { const a = -Math.PI / 2 + i * Math.PI / 4; return `<span class="wl" style="left:${(50 + 46 * Math.cos(a)).toFixed(1)}%;top:${(50 + 46 * Math.sin(a)).toFixed(1)}%">${esc(sphereNames[i])}</span>`; }).join('')}
+        ${SPHERE_KEYS.map((k, i) => { const a = -Math.PI / 2 + i * Math.PI / 4; return `<span class="wl" style="left:${(50 + 46 * Math.cos(a)).toFixed(1)}%;top:${(50 + 46 * Math.sin(a)).toFixed(1)}%;color:${(document.body.classList.contains('light') ? SPH_TXT_LIGHT : SPH_TXT_DARK)[i]}">${esc(sphereNames[i])}</span>`; }).join('')}
       </div>
+      <p class="wheel-sel">${balSel != null ? `<span style="color:${(document.body.classList.contains('light') ? SPH_TXT_LIGHT : SPH_TXT_DARK)[balSel]}">${esc(sphereNames[balSel])}</span> ${sc[SPHERE_KEYS[balSel]] || '—'} / 10` : 'Нажмите на кольцо в секторе, чтобы поставить оценку'}</p>
       ${cmp ? `<p class="hint" style="text-align:center">${cmp}</p>` : ''}
     </div>
     <div class="card">${rows}</div>
@@ -1004,9 +1014,21 @@ async function screenBalance() {
   view.querySelectorAll('[data-sp]').forEach(b => b.onclick = async () => {
     const s2 = await getScores(balMonth), k = b.dataset.sp, v = +b.dataset.v;
     if (s2[k] === v) delete s2[k]; else s2[k] = v;     // tap the current score again to clear it
+    balSel = SPHERE_KEYS.indexOf(k);
     await DB.put('balance', { id: 'balance-' + balMonth, month: balMonth, scores: s2 });
     screenBalance();
   });
+  const wheel = view.querySelector('#wheel');
+  wheel.onclick = async e => {
+    const b = wheel.getBoundingClientRect(), k = 320 / b.width;
+    const x = (e.clientX - b.left) * k - 160, y = (e.clientY - b.top) * k - 160, rr = Math.hypot(x, y);
+    if (rr < 52 || rr > 142) return;
+    const deg = (Math.atan2(y, x) * 180 / Math.PI + 90 + 360 + 22.5) % 360, idx = Math.floor(deg / 45);
+    const v = Math.max(1, Math.min(10, Math.ceil((rr - 52) / 7.6)));
+    const s2 = await getScores(balMonth); s2[SPHERE_KEYS[idx]] = v; balSel = idx;
+    await DB.put('balance', { id: 'balance-' + balMonth, month: balMonth, scores: s2 });
+    screenBalance();
+  };
   view.querySelector('#rename').onclick = openRenameSheet;
   window.scrollTo(0, y);
 }
