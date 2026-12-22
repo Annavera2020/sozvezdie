@@ -222,16 +222,12 @@ async function waterCard() {
   const n = await getWater(sel);
   const total = Math.max(goals.water, n);
   let drops = '';
-  for (let i = 0; i < total; i++) drops += `<button class="drop" data-drop="${i}" aria-label="${i + 1} ${glassesWord(i + 1)}">${DROP(i < n)}</button>`;
+  for (let i = 0; i < total; i++) drops += `<button class="drop" data-drop="${i}" aria-label="${i + 1} ${glassesWord(i + 1)}">${DROP(i < n, '100%', '100%')}</button>`;
   return `<div class="card" id="water-card">
     <div class="card-h"><h2>Вода</h2><span class="date">${liters(n)}</span></div>
-    <div class="drops-row">${drops}</div>
-    <div class="water-ctl">
-      <button class="round" data-water="-1" aria-label="Минус стакан">−</button>
-      <span>${n} из ${goals.water} ${glassesWord(goals.water)}</span>
-      <button class="round plus" data-water="1" aria-label="Плюс стакан">+</button>
-    </div>
-    <p class="hint" style="text-align:center">${n >= goals.water ? 'Цель на сегодня выполнена ✦' : 'Один стакан — ' + goals.glass + ' мл'}</p>
+    <div class="water-scale"><div class="wdrops">${drops}</div>
+      <button class="round plus" data-water="1" aria-label="Плюс стакан">+</button></div>
+    <p class="hint">${n} из ${goals.water} ${glassesWord(goals.water)}${n >= goals.water ? ' · цель выполнена ✦' : ' · стакан ' + goals.glass + ' мл'}</p>
   </div>`;
 }
 function bindWater(rerender) {
@@ -788,7 +784,7 @@ function applyBg(k) {
   const bg = BGS.find(b => b[0] === k) || BGS[0];
   document.body.dataset.bg = bg[0];
   document.body.classList.toggle('light', bg[2]);
-  document.querySelector('meta[name=theme-color]').content = bg[2] ? '#f4e9ec' : '#0d1430';
+  document.querySelector('meta[name=theme-color]').content = bg[2] ? '#eeeaf8' : '#0d1430';
   try { localStorage.setItem('sz-bg', bg[0]); } catch (e) {}   // read before first paint, see index.html
 }
 
