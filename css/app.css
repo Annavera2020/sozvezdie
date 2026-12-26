@@ -587,4 +587,38 @@ body.light .trow input{color-scheme:light}
 .trow .tclear{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--line-soft);background:var(--glass-2);margin-left:auto}
 .trow .tclear svg{width:15px;height:15px;stroke:var(--muted);fill:none}
 .sheet-trow{margin-top:8px}
+.month-link{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);padding:4px 8px 4px 0}
+.month-link svg{width:15px;height:15px;stroke:var(--gold);fill:none}
+.month-link:hover{color:var(--text)}
+.month-h{display:flex;justify-content:space-between;align-items:flex-end;gap:10px}
+.month-h h1 span{color:var(--muted);font-size:.6em}
+.month-h div{display:flex;gap:6px;margin-bottom:10px}
+.mcal{padding:14px 10px}
+.mgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.mhead span{text-align:center;font-size:11px;color:var(--muted);padding-bottom:6px}
+.mday{min-height:54px;border-radius:12px;padding:6px 2px;display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;transition:background .2s}
+.mday b{font-weight:600;font-size:15px;line-height:1.2}
+.mday.other{opacity:.38}
+.mday.today b{color:var(--gold-soft)}
+.mday.sel{background:linear-gradient(160deg,var(--btn1),var(--btn2))}
+.mday.sel b,.mday.sel i,.mday.sel em{color:var(--btn-ink)!important}
+.mlines{display:none}
+.mdots{display:flex;gap:3px;justify-content:center;flex-wrap:wrap}
+.mdots u{width:5px;height:5px;border-radius:50%;border:1px solid var(--gold);text-decoration:none}
+.mdots u.done{background:var(--gold)}
+.mday.sel .mdots u{border-color:var(--btn-ink)}.mday.sel .mdots u.done{background:var(--btn-ink)}
+@media (min-width:920px){
+  .wide-month{max-width:980px}
+  .mcal{padding:16px}
+  .mgrid{gap:6px}
+  .mday{min-height:104px;align-items:stretch;text-align:left;padding:8px 9px;background:var(--glass-2);border:1px solid var(--line-soft)}
+  .mday.sel{border-color:transparent}
+  .mday b{font-size:14px}
+  .mdots{display:none}
+  .mlines{display:flex;flex-direction:column;gap:3px;min-width:0}
+  .mlines i{font-style:normal;font-size:12px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
+  .mlines i.done{color:var(--muted);text-decoration:line-through}
+  .mlines i.more{color:var(--muted)}
+  .mlines em{font-style:normal;font-weight:700;color:var(--gold-soft)}
+}
 
