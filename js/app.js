@@ -471,7 +471,9 @@ async function openFoodSheet(meal, done) {
   document.body.appendChild(sheet); document.body.classList.add('locked');
   const close = () => { sheet.remove(); document.body.classList.remove('locked'); };
   const finish = msg => { close(); done(); toast(msg || 'Добавлено'); };
-  sheet.onclick = e => { if (e.target === sheet) close(); };
+  // while a photo is being counted or checked, a tap beside the window must not throw the result away
+  let keepOpen = false;
+  sheet.onclick = e => { if (e.target === sheet && !keepOpen) close(); };
   // drag a photo of food from the computer straight into the window
   if (gKey) {
     let depth = 0;
@@ -499,6 +501,7 @@ async function openFoodSheet(meal, done) {
 
   /* --- main view --- */
   function mainView(q = '') {
+    keepOpen = false;
     sheet.innerHTML = `<div class="sheet-box">${head(mealLabel)}
       <div class="search-row"><input class="field" id="fq" placeholder="Найти: гречка, салат, борщ…" value="${esc(q)}" autocomplete="off" enterkeyhint="search">
         <button class="mic" id="mic" aria-label="Сказать голосом">${MIC}</button>
@@ -736,6 +739,7 @@ async function openFoodSheet(meal, done) {
 
   /* --- photo: Gemini looks at the plate, the student checks --- */
   async function photoView(file) {
+    keepOpen = true;
     const url = URL.createObjectURL(file);
     sheet.innerHTML = `<div class="sheet-box">${head('Смотрю на фото…', () => mainView())}
       <div class="photo-prev"><img src="${url}" alt=""></div>
@@ -756,6 +760,7 @@ async function openFoodSheet(meal, done) {
     }
   }
   function photoConfirm(got, url) {
+    keepOpen = true;
     const items = got.map(x => ({ name: x.name, grams: x.grams, per: x.grams ? x.kcal / x.grams : 0 }));
     const kcalOf = x => Math.round(x.per * x.grams);
     const draw = () => {
