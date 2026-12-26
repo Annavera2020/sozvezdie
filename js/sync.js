@@ -9,7 +9,7 @@ const Sync = (() => {
 
   let cfg = null;                   // { url, key }
   let running = false, again = false, timer = null;
-  const status = { state: 'off', at: 0, msg: '' };
+  const status = { state: 'off', at: 0, msg: '', calendar: '' };
 
   class SyncError extends Error { constructor(code, msg) { super(msg || code); this.code = code; } }
 
@@ -49,8 +49,13 @@ const Sync = (() => {
 
   const strip = r => { const o = Object.assign({}, r); delete o.blob; return o; };
 
+  // the device's time zone: the sheet's script needs it to put a 15:00 task at 15:00 in the student's calendar
+  const zone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; } };
   async function sendRecords(list) {
-    for (let i = 0; i < list.length; i += BATCH) await call({ action: 'push', records: list.slice(i, i + BATCH) });
+    for (let i = 0; i < list.length; i += BATCH) {
+      const r = await call({ action: 'push', records: list.slice(i, i + BATCH), tz: zone() });
+      if (r.calendar) status.calendar = r.calendar;     // 'ok' | 'no_access' | 'error'
+    }
   }
 
   const b64 = blob => new Promise((res, rej) => {

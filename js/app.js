@@ -75,6 +75,17 @@ async function dayTasks(date) {
     || (a.order - b.order) || (a.createdAt - b.createdAt));
 }
 const timeLabel = t => t.from ? t.from + (t.to ? '–' + t.to : '') : '';
+const REMIND = [['', 'Не напоминать'], ['10', 'Напомнить за 10 минут'], ['30', 'Напомнить за 30 минут'], ['60', 'Напомнить за 1 час'], ['1440', 'Напомнить за день']];
+const BELL = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>`;
+const remindSelect = (id, cur) => `<select class="tsel" id="${id}">${REMIND.map(([v, l]) => `<option value="${v}"${String(cur || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+const lastRemind = () => { try { return localStorage.getItem('sz-remind') || ''; } catch (e) { return ''; } };
+const keepRemind = v => { try { localStorage.setItem('sz-remind', v); } catch (e) {} };
+// reminders come from the student's Google Calendar, through their own sheet
+function remindHint() {
+  if (!Sync.on) return '<p class="hint thint">Напоминание пришлёт Google Календарь, когда подключена своя Google Таблица (Ещё → Настройки).</p>';
+  if (Sync.status.calendar === 'no_access') return '<p class="hint thint sync-err">Нет доступа к Google Календарю — напоминания не придут. Как исправить — в инструкции, раздел «Если что-то не получилось».</p>';
+  return '<p class="hint thint">Напоминание пришлёт Google Календарь на ваш телефон.</p>';
+}
 const CLOCK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>`;
 // "до" earlier than "с": swap; only "до": treat as a start time
 function cleanTimes(from, to) {
@@ -123,14 +134,16 @@ async function dayCard(full) {
     <div class="bar"><i style="width:${pct}%"></i></div>
     ${n ? '<ul class="tasks">' + list.map(x => `<li class="task${x.done ? ' done' : ''}">
         <button class="chk" data-chk="${x.id}" aria-label="Отметить">${CHECK_STAR}</button>
-        ${x.from ? `<button class="ttime" data-edit="${x.id}">${timeLabel(x)}</button>` : ''}
+        ${x.from ? `<button class="ttime" data-edit="${x.id}">${timeLabel(x)}${+x.remind ? BELL : ''}</button>` : ''}
         <span data-edit="${x.id}">${esc(x.text)}</span>
         <button class="del" data-del="${x.id}" aria-label="Удалить">${svg('x', 2)}</button></li>`).join('') + '</ul>'
       : '<p class="empty">На этот день пока нет дел ✦</p>'}
     <form class="add"><input placeholder="Новое дело…" maxlength="200" enterkeyhint="done">
       <button type="button" class="clock" aria-label="Указать время">${CLOCK}</button><button type="submit" aria-label="Добавить">+</button></form>
-    <div class="trow" hidden><label>с<input type="time" id="t-from" step="300"></label><label>до<input type="time" id="t-to" step="300"></label>
-      <button type="button" class="tclear" aria-label="Без времени">${svg('x', 2)}</button></div>
+    <div class="tbox" hidden>
+      <div class="trow"><label>с<input type="time" id="t-from" step="300"></label><label>до<input type="time" id="t-to" step="300"></label>
+        <button type="button" class="tclear" aria-label="Без времени">${svg('x', 2)}</button></div>
+      ${remindSelect('t-rem', lastRemind())}${remindHint()}</div>
     ${full ? '' : '<button class="open" data-href="#/day">Открыть день →</button>'}
   </div>`;
 }
@@ -142,7 +155,8 @@ function bindDayCard(rerender) {
   card.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
     await DB.remove('tasks', b.dataset.del); rerender(); toast('Дело удалено');
   });
-  const row = card.querySelector('.trow'), tf = card.querySelector('#t-from'), tt = card.querySelector('#t-to'), clk = card.querySelector('.clock');
+  const row = card.querySelector('.tbox'), tf = card.querySelector('#t-from'), tt = card.querySelector('#t-to'), clk = card.querySelector('.clock'), trem = card.querySelector('#t-rem');
+  trem.onchange = () => keepRemind(trem.value);
   const mark = () => clk.classList.toggle('on', !!(tf.value || tt.value));
   clk.onclick = () => { row.hidden = !row.hidden; if (!row.hidden && !tf.value) tf.focus(); };
   tf.onchange = tt.onchange = mark;
@@ -152,7 +166,8 @@ function bindDayCard(rerender) {
     e.preventDefault();
     const v = e.target[0].value.trim(); if (!v) return;
     const list = await dayTasks(sel);
-    await DB.put('tasks', Object.assign({ date: sel, text: v, done: false, order: list.length, createdAt: Date.now() }, cleanTimes(tf.value, tt.value)));
+    const tm = cleanTimes(tf.value, tt.value);
+    await DB.put('tasks', Object.assign({ date: sel, text: v, done: false, order: list.length, createdAt: Date.now(), remind: tm.from && trem.value ? +trem.value : '' }, tm));
     await rerender();
     view.querySelector('#day-card .add input').focus();
   };
@@ -173,13 +188,16 @@ async function openTaskSheet(id, rerender) {
     <div class="lbl">Время (можно не указывать)</div>
     <div class="trow sheet-trow"><label>с<input type="time" id="ef" step="300" value="${t.from || ''}"></label><label>до<input type="time" id="eto" step="300" value="${t.to || ''}"></label>
       <button type="button" class="tclear" aria-label="Без времени">${svg('x', 2)}</button></div>
+    ${remindSelect('erem', t.remind)}${remindHint()}
     <button class="btn wide" id="esave" style="margin-top:20px">Сохранить</button>
   </div>`;
   sheet.querySelector('[data-close]').onclick = close;
   sheet.querySelector('.tclear').onclick = () => { sheet.querySelector('#ef').value = ''; sheet.querySelector('#eto').value = ''; };
   sheet.querySelector('#esave').onclick = async () => {
     const text = sheet.querySelector('#et').value.trim(); if (!text) return sheet.querySelector('#et').focus();
-    Object.assign(t, { text }, cleanTimes(sheet.querySelector('#ef').value, sheet.querySelector('#eto').value));
+    const tm = cleanTimes(sheet.querySelector('#ef').value, sheet.querySelector('#eto').value), rv = sheet.querySelector('#erem').value;
+    Object.assign(t, { text, remind: tm.from && rv ? +rv : '' }, tm);
+    if (rv) keepRemind(rv);
     await DB.put('tasks', t); close(); rerender(); toast('Сохранено');
   };
 }

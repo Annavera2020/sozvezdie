@@ -618,4 +618,11 @@ body.light .trow input{color-scheme:light}
   .mlines i.more{color:var(--muted)}
   .mlines em{font-style:normal;font-weight:700;color:var(--gold-soft)}
 }
+.tbox{margin-top:10px}
+.tbox[hidden]{display:none}
+.tbox .trow{margin-top:0}
+.tsel{display:block;width:100%;margin-top:10px;background:var(--field);border:1px solid var(--line-soft);border-radius:12px;padding:10px 12px;font:inherit;font-size:15px;color:var(--text);color-scheme:dark}
+body.light .tsel{color-scheme:light}
+.thint{margin-top:6px;font-size:12.5px}
+.ttime svg{width:12px;height:12px;margin-left:5px;vertical-align:-1px}
 

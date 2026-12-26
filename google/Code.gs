@@ -99,7 +99,7 @@ function doPost(e) {
   try {
     switch (q.action) {
       case 'ping':     return out_({ ok: true, version: VERSION, title: SpreadsheetApp.getActive().getName(), seq: seq_() });
-      case 'push':     return out_(locked_(() => push_(q.records || [])));
+      case 'push':     return out_(locked_(() => push_(q.records || [], q.tz)));
       case 'pull':     return out_(locked_(() => pull_(+q.since || 0, Math.min(+q.limit || 500, 2000))));
       case 'upload':   return out_(upload_(q));
       case 'download': return out_(download_(q));
@@ -114,7 +114,7 @@ function doPost(e) {
 /* ================= records ================= */
 
 // records: [{ s: store, r: record }]. A record is saved only if it is newer than the one in the sheet.
-function push_(records) {
+function push_(records, tz) {
   const bySheet = {};
   records.forEach(x => {
     if (!x || !x.r || !x.r.id) return;
@@ -122,12 +122,13 @@ function push_(records) {
     if (!SHEETS[x.s] || x.s === 'files') return;
     (bySheet[x.s] = bySheet[x.s] || []).push(x.r);
   });
-  let saved = 0, skipped = 0;
+  let saved = 0, skipped = 0, calendar = '';
   Object.keys(bySheet).forEach(s => {
     const res = writeRows_(s, bySheet[s]);
     saved += res.saved; skipped += res.skipped;
+    if (s === 'tasks' && res.recs.length) calendar = calendarSync_(res.recs, tz);
   });
-  return { ok: true, saved, skipped, seq: seq_() };
+  return { ok: true, saved, skipped, seq: seq_(), calendar };
 }
 
 function writeRows_(s, recs) {
@@ -139,22 +140,23 @@ function writeRows_(s, recs) {
   data.forEach((row, i) => { at[row[iId]] = i; });
   const tz = SpreadsheetApp.getActive().getSpreadsheetTimeZone();
   let saved = 0, skipped = 0, seq = seq_();
-  const touched = [];
+  const touched = [], savedRecs = [];
   recs.forEach(r => {
     const i = at[r.id];
     if (i !== undefined && +data[i][iUpd] > +r.updatedAt) { skipped++; return; }   // the sheet has a newer version
     const row = rowFor_(conf, r, ++seq, tz);
     if (i !== undefined) data[i] = row; else { at[r.id] = data.length; data.push(row); }
     touched.push(at[r.id]);
+    savedRecs.push(r);
     saved++;
   });
-  if (!saved) return { saved, skipped };
+  if (!saved) return { saved, skipped, recs: [] };
   if (data.length + 1 > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), data.length + 1 - sh.getMaxRows() + 200);
   sh.getRange(2, 1, data.length, w).setNumberFormat('@').setValues(data);   // '@' keeps dates like 2026-12-22 as text
   // deleted records stay in the sheet (other devices learn about the deletion from them) but are hidden
   touched.forEach(i => { if (data[i][n + 2] === 'да') sh.hideRows(i + 2); else sh.showRows(i + 2); });
   setSeq_(seq);
-  return { saved, skipped };
+  return { saved, skipped, recs: savedRecs };
 }
 
 function rowFor_(conf, r, seq, tz) {
@@ -187,6 +189,68 @@ function pull_(since, limit) {
     }),
     seq: part.length ? part[part.length - 1].seq : since,
     more: found.length > limit
+  };
+}
+
+/* ================= reminders: tasks in the student's Google Calendar ================= */
+// A task with a time and "напомнить" becomes an event in the student's own Google Calendar,
+// and Google Calendar sends the reminder. Changing or deleting the task changes or removes the event.
+// Which event belongs to which task is kept on a hidden service sheet.
+
+const CAL_SHEET = 'служебный: календарь';
+
+function calendarSync_(recs, tz) {
+  try {
+    const cal = CalendarApp.getDefaultCalendar();
+    const zone = tz || SpreadsheetApp.getActive().getSpreadsheetTimeZone();
+    const map = calMap_();
+    recs.forEach(r => {
+      const evId = map.get(r.id);
+      let ev = null;
+      if (evId) { try { ev = cal.getEventById(evId); } catch (e) { ev = null; } }
+      const want = !r.deleted && r.from && +r.remind > 0 && r.date;
+      if (!want) {
+        if (ev) { try { ev.deleteEvent(); } catch (e) { /* already gone */ } }
+        if (evId) map.del(r.id);
+        return;
+      }
+      const start = Utilities.parseDate(r.date + ' ' + r.from, zone, 'yyyy-MM-dd HH:mm');
+      const end = r.to ? Utilities.parseDate(r.date + ' ' + r.to, zone, 'yyyy-MM-dd HH:mm') : new Date(start.getTime() + 30 * 60000);
+      const title = String(r.text || 'Дело');
+      if (ev) { ev.setTitle(title); ev.setTime(start, end); }
+      else { ev = cal.createEvent(title, start, end, { description: 'Из приложения «Созвездие»' }); map.set(r.id, ev.getId()); }
+      ev.removeAllReminders();
+      if (!r.done) ev.addPopupReminder(Math.min(+r.remind, 40320));
+    });
+    map.save();
+    return 'ok';
+  } catch (e) {
+    console.error('calendar', e && e.stack || e);
+    return /permission|разрешени|authoriz/i.test(String(e && e.message)) ? 'no_access' : 'error';
+  }
+}
+
+function calMap_() {
+  const ss = SpreadsheetApp.getActive();
+  let sh = ss.getSheetByName(CAL_SHEET);
+  if (!sh) { sh = ss.insertSheet(CAL_SHEET); sh.getRange(1, 1, 1, 2).setValues([['id дела', 'id события']]); sh.hideSheet(); }
+  const last = sh.getLastRow();
+  const m = {};
+  if (last > 1) sh.getRange(2, 1, last - 1, 2).getValues().forEach(row => { if (row[0]) m[row[0]] = String(row[1]); });
+  let dirty = false;
+  return {
+    get: id => m[id] || '',
+    set: (id, ev) => { m[id] = ev; dirty = true; },
+    del: id => { delete m[id]; dirty = true; },
+    save: () => {
+      if (!dirty) return;
+      const rows = Object.keys(m).map(k => [k, m[k]]);
+      if (last > 1) sh.getRange(2, 1, last - 1, 2).clearContent();
+      if (rows.length) {
+        if (rows.length + 1 > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), rows.length + 1 - sh.getMaxRows() + 100);
+        sh.getRange(2, 1, rows.length, 2).setNumberFormat('@').setValues(rows);
+      }
+    }
   };
 }
 
