@@ -625,4 +625,10 @@ body.light .trow input{color-scheme:light}
 body.light .tsel{color-scheme:light}
 .thint{margin-top:6px;font-size:12.5px}
 .ttime svg{width:12px;height:12px;margin-left:5px;vertical-align:-1px}
+.rbox{margin-top:12px}
+.rlab{display:flex;align-items:center;gap:7px;font-size:14px;font-weight:600;color:var(--gold-soft)}
+.rlab svg{width:17px;height:17px}
+.rchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.rchips button{padding:8px 12px;border-radius:12px;border:1px solid var(--line);background:var(--field);font-size:13.5px;color:var(--text)}
+.rchips button.on{background:linear-gradient(160deg,var(--btn1),var(--btn2));color:var(--btn-ink);border-color:transparent;font-weight:700}
 

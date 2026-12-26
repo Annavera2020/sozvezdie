@@ -75,9 +75,19 @@ async function dayTasks(date) {
     || (a.order - b.order) || (a.createdAt - b.createdAt));
 }
 const timeLabel = t => t.from ? t.from + (t.to ? '–' + t.to : '') : '';
-const REMIND = [['', 'Не напоминать'], ['10', 'Напомнить за 10 минут'], ['30', 'Напомнить за 30 минут'], ['60', 'Напомнить за 1 час'], ['1440', 'Напомнить за день']];
+const REMIND = [['', 'Нет'], ['10', 'За 10 мин'], ['30', 'За 30 мин'], ['60', 'За 1 час'], ['1440', 'За день']];
 const BELL = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>`;
-const remindSelect = (id, cur) => `<select class="tsel" id="${id}">${REMIND.map(([v, l]) => `<option value="${v}"${String(cur || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+// big buttons instead of a drop-down: easy to notice and one tap to choose
+const remindChips = (id, cur) => `<div class="rbox" id="${id}" data-v="${String(cur || '')}">
+  <div class="rlab">${BELL}Напоминание</div>
+  <div class="rchips">${REMIND.map(([v, l]) => `<button type="button" data-rv="${v}" class="${String(cur || '') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+function bindChips(box, onPick) {
+  box.querySelectorAll('[data-rv]').forEach(b => b.onclick = () => {
+    box.dataset.v = b.dataset.rv;
+    box.querySelectorAll('[data-rv]').forEach(x => x.classList.toggle('on', x === b));
+    if (onPick) onPick(b.dataset.rv);
+  });
+}
 const lastRemind = () => { try { return localStorage.getItem('sz-remind') || ''; } catch (e) { return ''; } };
 const keepRemind = v => { try { localStorage.setItem('sz-remind', v); } catch (e) {} };
 // reminders come from the student's Google Calendar, through their own sheet
@@ -143,7 +153,7 @@ async function dayCard(full) {
     <div class="tbox" hidden>
       <div class="trow"><label>с<input type="time" id="t-from" step="300"></label><label>до<input type="time" id="t-to" step="300"></label>
         <button type="button" class="tclear" aria-label="Без времени">${svg('x', 2)}</button></div>
-      ${remindSelect('t-rem', lastRemind())}${remindHint()}</div>
+      ${remindChips('t-rem', lastRemind())}${remindHint()}</div>
     ${full ? '' : '<button class="open" data-href="#/day">Открыть день →</button>'}
   </div>`;
 }
@@ -156,7 +166,7 @@ function bindDayCard(rerender) {
     await DB.remove('tasks', b.dataset.del); rerender(); toast('Дело удалено');
   });
   const row = card.querySelector('.tbox'), tf = card.querySelector('#t-from'), tt = card.querySelector('#t-to'), clk = card.querySelector('.clock'), trem = card.querySelector('#t-rem');
-  trem.onchange = () => keepRemind(trem.value);
+  bindChips(trem, keepRemind);
   const mark = () => clk.classList.toggle('on', !!(tf.value || tt.value));
   clk.onclick = () => { row.hidden = !row.hidden; if (!row.hidden && !tf.value) tf.focus(); };
   tf.onchange = tt.onchange = mark;
@@ -167,7 +177,7 @@ function bindDayCard(rerender) {
     const v = e.target[0].value.trim(); if (!v) return;
     const list = await dayTasks(sel);
     const tm = cleanTimes(tf.value, tt.value);
-    await DB.put('tasks', Object.assign({ date: sel, text: v, done: false, order: list.length, createdAt: Date.now(), remind: tm.from && trem.value ? +trem.value : '' }, tm));
+    await DB.put('tasks', Object.assign({ date: sel, text: v, done: false, order: list.length, createdAt: Date.now(), remind: tm.from && trem.dataset.v ? +trem.dataset.v : '' }, tm));
     await rerender();
     view.querySelector('#day-card .add input').focus();
   };
@@ -188,14 +198,15 @@ async function openTaskSheet(id, rerender) {
     <div class="lbl">Время (можно не указывать)</div>
     <div class="trow sheet-trow"><label>с<input type="time" id="ef" step="300" value="${t.from || ''}"></label><label>до<input type="time" id="eto" step="300" value="${t.to || ''}"></label>
       <button type="button" class="tclear" aria-label="Без времени">${svg('x', 2)}</button></div>
-    ${remindSelect('erem', t.remind)}${remindHint()}
+    ${remindChips('erem', t.remind)}${remindHint()}
     <button class="btn wide" id="esave" style="margin-top:20px">Сохранить</button>
   </div>`;
   sheet.querySelector('[data-close]').onclick = close;
+  bindChips(sheet.querySelector('#erem'));
   sheet.querySelector('.tclear').onclick = () => { sheet.querySelector('#ef').value = ''; sheet.querySelector('#eto').value = ''; };
   sheet.querySelector('#esave').onclick = async () => {
     const text = sheet.querySelector('#et').value.trim(); if (!text) return sheet.querySelector('#et').focus();
-    const tm = cleanTimes(sheet.querySelector('#ef').value, sheet.querySelector('#eto').value), rv = sheet.querySelector('#erem').value;
+    const tm = cleanTimes(sheet.querySelector('#ef').value, sheet.querySelector('#eto').value), rv = sheet.querySelector('#erem').dataset.v;
     Object.assign(t, { text, remind: tm.from && rv ? +rv : '' }, tm);
     if (rv) keepRemind(rv);
     await DB.put('tasks', t); close(); rerender(); toast('Сохранено');
@@ -1735,6 +1746,7 @@ async function drawSync(box) {
     box.innerHTML = `<div class="label">Моя Google Таблица</div>
       <p class="hint">Записи сохраняются на устройстве и в вашей таблице${title ? ' «' + esc(title) + '»' : ''}. На другом устройстве вставьте тот же адрес и ключ — и всё появится там.</p>
       <p class="sync-st" id="sync-st"></p>
+      ${(Sync.status.missing || []).length || Sync.status.calendar === 'no_access' ? `<p class="hint sync-err">Таблице не хватает разрешения Google: ${esc((Sync.status.missing || []).join('; ') || 'Google Календарь — без него не приходят напоминания')}. <a class="help-link" href="help.html#problems">Как исправить</a></p>` : ''}
       <div class="goal-actions"><button class="btn" id="sync-now">Сохранить сейчас</button><button class="btn-ghost" id="sync-off">Отключить</button></div>`;
     paintSyncStatus(Sync.status);
     box.querySelector('#sync-now').onclick = () => Sync.run();

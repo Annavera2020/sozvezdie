@@ -9,7 +9,7 @@ const Sync = (() => {
 
   let cfg = null;                   // { url, key }
   let running = false, again = false, timer = null;
-  const status = { state: 'off', at: 0, msg: '', calendar: '' };
+  const status = { state: 'off', at: 0, msg: '', calendar: '', missing: [] };
 
   class SyncError extends Error { constructor(code, msg) { super(msg || code); this.code = code; } }
 
@@ -26,7 +26,11 @@ const Sync = (() => {
       case 'offline': return 'Нет интернета. Всё сохранено на устройстве и отправится, когда связь появится.';
       case 'network': return 'Таблица не отвечает. Проверьте адрес: он берётся в Apps Script → «Управление развертываниями» → «URL веб-приложения». И что при развёртывании выбран доступ «Все».';
       case 'not_json': return 'Таблица ответила не так, как нужно. Проверьте, что при развёртывании выбран доступ «Все».';
-      case 'server': return 'Ошибка в таблице: ' + (e.message || '') ;
+      case 'server':
+        // Google allowed only part of the access (the student left a checkbox empty)
+        if (/DriveApp|auth\/drive|Google Диск/i.test(e.message || '')) return 'Таблице не хватает разрешения на Google Диск — фото и книги не сохраняются. Записи при этом сохраняются. Как исправить — в инструкции, раздел «Если что-то не получилось».';
+        if (/разрешени|permission/i.test(e.message || '')) return 'Таблице не хватает разрешения Google. Как исправить — в инструкции, раздел «Если что-то не получилось».';
+        return 'Ошибка в таблице: ' + (e.message || '');
       default: return 'Не получилось: ' + ((e && e.message) || 'неизвестная ошибка');
     }
   }
@@ -241,6 +245,7 @@ const Sync = (() => {
     if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(url)) throw new SyncError('url', 'Адрес должен начинаться с https://script.google.com/ и заканчиваться на /exec');
     if (!key) throw new SyncError('key', 'Вставьте ключ');
     const info = await call({ action: 'ping' }, { url, key });
+    status.missing = info.missing || [];
     const prev = await DB.getSetting('syncUrl', '');
     if (prev !== url) { await DB.setSetting('syncSeq', 0); await DB.setSetting('syncFull', false); }
     await DB.setSetting('syncUrl', url); await DB.setSetting('syncKey', key); await DB.setSetting('syncTitle', info.title || '');

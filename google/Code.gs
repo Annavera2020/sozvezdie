@@ -55,6 +55,8 @@ function onOpen() {
 function showConnect() {
   const key = ensureKey_();
   ensureSheets_();
+  const missing = missingAccess_();
+  if (missing.length) return showAccessHelp_(missing);
   // The web app address is taken from "Manage deployments": the address Apps Script reports by itself can be wrong.
   const WHERE = 'Расширения → Apps Script → Начать развертывание → Управление развертываниями → «URL веб-приложения» (заканчивается на /exec)';
   const page = sheet_('Подключение');
@@ -75,6 +77,29 @@ function showConnect() {
     '<p style="color:#777">Ключ — как пароль. Никому его не показывайте. Он также записан на листе «Подключение».</p></div>'
   ).setWidth(460).setHeight(380);
   SpreadsheetApp.getUi().showModalDialog(html, 'Подключение «Созвездия»');
+}
+
+// Google may let the student allow only part of the access (checkboxes). Find out what is missing.
+function missingAccess_() {
+  const miss = [];
+  try { DriveApp.getRootFolder().getId(); } catch (e) { miss.push('Google Диск — без него не сохраняются фото и книги'); }
+  try { CalendarApp.getDefaultCalendar().getId(); } catch (e) { miss.push('Google Календарь — без него не приходят напоминания'); }
+  return miss;
+}
+
+function showAccessHelp_(missing) {
+  const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const html = HtmlService.createHtmlOutput(
+    '<div style="font:14px Arial;line-height:1.55">' +
+    '<p><b>Таблице не хватает разрешения:</b></p><ul>' + missing.map(m => '<li>' + esc(m) + '</li>').join('') + '</ul>' +
+    '<p>Скорее всего, при разрешении не все галочки были отмечены. Как исправить:</p><ol>' +
+    '<li>Откройте <a href="https://myaccount.google.com/connections" target="_blank">myaccount.google.com/connections</a>, нажмите на «Созвездие» → внизу «Удалить все» → подтвердите.</li>' +
+    '<li>Вернитесь в эту таблицу: верхнее меню «Расширения» → «Apps Script».</li>' +
+    '<li>В открывшейся вкладке вверху, справа от кнопок «Выполнить» и «Отладка», выберите в списке <b>doGet</b> и нажмите «Выполнить».</li>' +
+    '<li>В окне Google: «Дополнительные настройки» → «Перейти на страницу „Созвездие“» → отметьте <b>все</b> галочки → «Разрешить».</li>' +
+    '<li>Вернитесь в таблицу и снова нажмите «✦ Созвездие» → «Подключить приложение».</li></ol></div>'
+  ).setWidth(480).setHeight(430);
+  SpreadsheetApp.getUi().showModalDialog(html, 'Не хватает разрешений');
 }
 
 function newKey() {
@@ -98,7 +123,7 @@ function doPost(e) {
   if (!q || q.key !== key) return out_({ ok: false, error: 'bad_key' });
   try {
     switch (q.action) {
-      case 'ping':     return out_({ ok: true, version: VERSION, title: SpreadsheetApp.getActive().getName(), seq: seq_() });
+      case 'ping':     return out_({ ok: true, version: VERSION, title: SpreadsheetApp.getActive().getName(), seq: seq_(), missing: missingAccess_() });
       case 'push':     return out_(locked_(() => push_(q.records || [], q.tz)));
       case 'pull':     return out_(locked_(() => pull_(+q.since || 0, Math.min(+q.limit || 500, 2000))));
       case 'upload':   return out_(upload_(q));
