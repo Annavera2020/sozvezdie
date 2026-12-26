@@ -100,7 +100,8 @@ async function weekBlock() {
     days += `<button class="day${k === todayIso() ? ' today' : ''}${k === sel ? ' sel' : ''}${marks[k] ? ' has' : ''}" data-day="${k}">
       <small>${DOW_S[d.getDay()]}</small><b>${d.getDate()}</b><span class="dot"></span></button>`;
   }
-  return `<div class="week-head"><button class="month-link" data-href="#/month" title="Планировщик на месяц">${svg('month')}${label}</button><div>
+  return `<div class="week-head"><span>${label}</span><div>
+    <button class="arrow month-link" title="Планировщик на месяц">${svg('month')}Месяц</button>
     ${sel !== todayIso() ? '<button class="arrow" data-today title="К сегодняшнему дню" style="width:auto;padding:0 12px;font-size:12px;color:var(--gold)">Сегодня</button>' : ''}
     <button class="arrow" data-week="-7" title="Прошлая неделя">${svg('left', 2)}</button>
     <button class="arrow" data-week="7" title="Следующая неделя">${svg('right', 2)}</button></div></div>
