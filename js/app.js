@@ -1700,8 +1700,9 @@ async function drawGemini(box) {
     <p class="hint">Приложение может прикинуть калории по фото тарелки с помощью Gemini — искусственного интеллекта Google. Нужен ваш личный бесплатный ключ:</p>
     <ol class="hint steps"><li>Откройте <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> и войдите в свой Google-аккаунт.</li>
       <li>Нажмите «Create API key» (Создать ключ).</li><li>Скопируйте ключ и вставьте сюда.</li></ol>
+    <p class="hint">Если у вас уже есть старый ключ с пометкой «Без ограничений» (Unrestricted, Uneingeschränkt), он не работает — Google отключил такие ключи в июне 2026. Создайте новый.</p>
     <p class="hint"><a class="help-link" href="help.html#photo">Подробнее в инструкции</a></p>
-    <label class="lbl">Ключ Gemini<input class="field" id="gk" autocomplete="off" spellcheck="false" placeholder="AIza…"></label>
+    <label class="lbl">Ключ Gemini<input class="field" id="gk" autocomplete="off" spellcheck="false" placeholder="Вставьте ключ — длинная строка из букв и цифр"></label>
     <button class="btn wide" id="gk-go" style="margin-top:14px">Сохранить и проверить</button>
     <p class="hint sync-err" id="gk-err" hidden></p>
     ${about}`;
