@@ -631,4 +631,7 @@ body.light .tsel{color-scheme:light}
 .rchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .rchips button{padding:8px 12px;border-radius:12px;border:1px solid var(--line);background:var(--field);font-size:13.5px;color:var(--text)}
 .rchips button.on{background:linear-gradient(160deg,var(--btn1),var(--btn2));color:var(--btn-ink);border-color:transparent;font-weight:700}
+.drop-hint{display:none;margin:8px 2px 0;font-size:12.5px}
+@media (hover:hover) and (pointer:fine){.drop-hint{display:block}}
+.sheet.dropping .sheet-box{outline:2px dashed var(--gold);outline-offset:-10px}
 

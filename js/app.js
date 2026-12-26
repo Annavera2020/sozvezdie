@@ -472,6 +472,20 @@ async function openFoodSheet(meal, done) {
   const close = () => { sheet.remove(); document.body.classList.remove('locked'); };
   const finish = msg => { close(); done(); toast(msg || 'Добавлено'); };
   sheet.onclick = e => { if (e.target === sheet) close(); };
+  // drag a photo of food from the computer straight into the window
+  if (gKey) {
+    let depth = 0;
+    const isFile = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+    sheet.addEventListener('dragenter', e => { if (!isFile(e)) return; e.preventDefault(); depth++; sheet.classList.add('dropping'); });
+    sheet.addEventListener('dragover', e => { if (isFile(e)) e.preventDefault(); });
+    sheet.addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; sheet.classList.remove('dropping'); } });
+    sheet.addEventListener('drop', e => {
+      if (!isFile(e)) return;
+      e.preventDefault(); depth = 0; sheet.classList.remove('dropping');
+      const f = [...e.dataTransfer.files].find(x => /^image\//.test(x.type));
+      if (f) photoView(f); else toast('Это не картинка — перетащите фото еды');
+    });
+  }
   const head = (title, back) => `<div class="sheet-h">${back ? `<button class="back" data-back>${svg('back', 2)}Назад</button>` : `<h2>${title}</h2>`}
     <button class="icon-btn" data-close aria-label="Закрыть">${svg('x', 2)}</button></div>${back && title ? `<h2 class="sheet-title">${title}</h2>` : ''}`;
   const wire = back => { sheet.querySelector('[data-close]').onclick = close; const b = sheet.querySelector('[data-back]'); if (b) b.onclick = back; };
@@ -489,6 +503,7 @@ async function openFoodSheet(meal, done) {
       <div class="search-row"><input class="field" id="fq" placeholder="Найти: гречка, салат, борщ…" value="${esc(q)}" autocomplete="off" enterkeyhint="search">
         <button class="mic" id="mic" aria-label="Сказать голосом">${MIC}</button>
         ${gKey ? `<label class="mic" id="cam" aria-label="Сфоткать еду">${CAM}<input type="file" accept="image/*" hidden id="camf"></label>` : ''}</div>
+      ${gKey ? '<p class="hint drop-hint">На компьютере фото еды можно просто перетащить в это окно.</p>' : ''}
       <div id="fbody"></div>
     </div>`;
     wire();
