@@ -69,7 +69,18 @@ function chrome(show, active) {
 /* ---------- tasks ---------- */
 async function dayTasks(date) {
   const list = await DB.byIndex('tasks', 'date', date);
-  return list.sort((a, b) => (a.order - b.order) || (a.createdAt - b.createdAt));
+  // tasks with a time go first, by time; the rest keep the order they were added in
+  return list.sort((a, b) => (a.from && b.from ? a.from.localeCompare(b.from) : a.from ? -1 : b.from ? 1 : 0)
+    || (a.order - b.order) || (a.createdAt - b.createdAt));
+}
+const timeLabel = t => t.from ? t.from + (t.to ? '–' + t.to : '') : '';
+const CLOCK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>`;
+// "до" earlier than "с": swap; only "до": treat as a start time
+function cleanTimes(from, to) {
+  if (!from && to) { from = to; to = ''; }
+  if (from && to && to < from) [from, to] = [to, from];
+  if (from && to === from) to = '';
+  return { from: from || '', to: to || '' };
 }
 async function weekMarks(mon) {
   const marks = {};
@@ -111,10 +122,14 @@ async function dayCard(full) {
     <div class="bar"><i style="width:${pct}%"></i></div>
     ${n ? '<ul class="tasks">' + list.map(x => `<li class="task${x.done ? ' done' : ''}">
         <button class="chk" data-chk="${x.id}" aria-label="Отметить">${CHECK_STAR}</button>
-        <span>${esc(x.text)}</span>
+        ${x.from ? `<button class="ttime" data-edit="${x.id}">${timeLabel(x)}</button>` : ''}
+        <span data-edit="${x.id}">${esc(x.text)}</span>
         <button class="del" data-del="${x.id}" aria-label="Удалить">${svg('x', 2)}</button></li>`).join('') + '</ul>'
       : '<p class="empty">На этот день пока нет дел ✦</p>'}
-    <form class="add"><input placeholder="Новое дело…" maxlength="200" enterkeyhint="done"><button type="submit" aria-label="Добавить">+</button></form>
+    <form class="add"><input placeholder="Новое дело…" maxlength="200" enterkeyhint="done">
+      <button type="button" class="clock" aria-label="Указать время">${CLOCK}</button><button type="submit" aria-label="Добавить">+</button></form>
+    <div class="trow" hidden><label>с<input type="time" id="t-from" step="300"></label><label>до<input type="time" id="t-to" step="300"></label>
+      <button type="button" class="tclear" aria-label="Без времени">${svg('x', 2)}</button></div>
     ${full ? '' : '<button class="open" data-href="#/day">Открыть день →</button>'}
   </div>`;
 }
@@ -126,15 +141,46 @@ function bindDayCard(rerender) {
   card.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
     await DB.remove('tasks', b.dataset.del); rerender(); toast('Дело удалено');
   });
+  const row = card.querySelector('.trow'), tf = card.querySelector('#t-from'), tt = card.querySelector('#t-to'), clk = card.querySelector('.clock');
+  const mark = () => clk.classList.toggle('on', !!(tf.value || tt.value));
+  clk.onclick = () => { row.hidden = !row.hidden; if (!row.hidden && !tf.value) tf.focus(); };
+  tf.onchange = tt.onchange = mark;
+  card.querySelector('.tclear').onclick = () => { tf.value = ''; tt.value = ''; mark(); row.hidden = true; };
+  card.querySelectorAll('[data-edit]').forEach(el => el.onclick = () => openTaskSheet(el.dataset.edit, rerender));
   card.querySelector('form').onsubmit = async e => {
     e.preventDefault();
     const v = e.target[0].value.trim(); if (!v) return;
     const list = await dayTasks(sel);
-    await DB.put('tasks', { date: sel, text: v, done: false, order: list.length, createdAt: Date.now() });
+    await DB.put('tasks', Object.assign({ date: sel, text: v, done: false, order: list.length, createdAt: Date.now() }, cleanTimes(tf.value, tt.value)));
     await rerender();
     view.querySelector('#day-card .add input').focus();
   };
   card.querySelectorAll('[data-href]').forEach(b => b.onclick = () => location.hash = b.dataset.href);
+}
+
+// edit one task: text and time
+async function openTaskSheet(id, rerender) {
+  const t = await DB.get('tasks', id); if (!t || t.deleted) return;
+  const sheet = document.createElement('div');
+  sheet.className = 'sheet';
+  document.body.appendChild(sheet); document.body.classList.add('locked');
+  const close = () => { sheet.remove(); document.body.classList.remove('locked'); };
+  sheet.onclick = e => { if (e.target === sheet) close(); };
+  sheet.innerHTML = `<div class="sheet-box">
+    <div class="sheet-h"><h2>Дело</h2><button class="icon-btn" data-close aria-label="Закрыть">${svg('x', 2)}</button></div>
+    <label class="lbl">Что сделать<input class="field" id="et" maxlength="200" value="${esc(t.text)}"></label>
+    <div class="lbl">Время (можно не указывать)</div>
+    <div class="trow sheet-trow"><label>с<input type="time" id="ef" step="300" value="${t.from || ''}"></label><label>до<input type="time" id="eto" step="300" value="${t.to || ''}"></label>
+      <button type="button" class="tclear" aria-label="Без времени">${svg('x', 2)}</button></div>
+    <button class="btn wide" id="esave" style="margin-top:20px">Сохранить</button>
+  </div>`;
+  sheet.querySelector('[data-close]').onclick = close;
+  sheet.querySelector('.tclear').onclick = () => { sheet.querySelector('#ef').value = ''; sheet.querySelector('#eto').value = ''; };
+  sheet.querySelector('#esave').onclick = async () => {
+    const text = sheet.querySelector('#et').value.trim(); if (!text) return sheet.querySelector('#et').focus();
+    Object.assign(t, { text }, cleanTimes(sheet.querySelector('#ef').value, sheet.querySelector('#eto').value));
+    await DB.put('tasks', t); close(); rerender(); toast('Сохранено');
+  };
 }
 
 /* ---------- care: sleep & water ---------- */
