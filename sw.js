@@ -1,6 +1,6 @@
 // Созвездие — service worker: makes the app work offline.
 // Bump VERSION on every release so devices pick up the new files.
-const VERSION = 'v26';
+const VERSION = 'v27';
 const CACHE = 'sozvezdie-' + VERSION;
 const FILES = [
   './',

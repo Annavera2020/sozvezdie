@@ -42,7 +42,7 @@ const MIC = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-w
 const brand = `<div class="brand"><svg viewBox="0 0 24 24"><path d="${STAR_PATH}"/></svg>СОЗВЕЗДИЕ</div>`;
 const CHECK_STAR = `<svg viewBox="0 0 24 24" fill="#1b1a2e"><path d="M12 1l2.8 8.2L23 12l-8.2 2.8L12 23l-2.8-8.2L1 12l8.2-2.8z"/></svg>`;
 
-const TABS = [['today','Сегодня'],['care','Забота'],['goals','Цели'],['diary','Дневник'],['more','Ещё']];
+const TABS = [['today','Сегодня'],['month','Месяц'],['care','Забота'],['goals','Цели'],['diary','Дневник'],['more','Ещё']];
 
 /* ---------- state ---------- */
 let name = '';
@@ -101,14 +101,12 @@ async function weekBlock() {
       <small>${DOW_S[d.getDay()]}</small><b>${d.getDate()}</b><span class="dot"></span></button>`;
   }
   return `<div class="week-head"><span>${label}</span><div>
-    <button class="arrow month-link" title="Планировщик на месяц">${svg('month')}Месяц</button>
     ${sel !== todayIso() ? '<button class="arrow" data-today title="К сегодняшнему дню" style="width:auto;padding:0 12px;font-size:12px;color:var(--gold)">Сегодня</button>' : ''}
     <button class="arrow" data-week="-7" title="Прошлая неделя">${svg('left', 2)}</button>
     <button class="arrow" data-week="7" title="Следующая неделя">${svg('right', 2)}</button></div></div>
     <div class="week">${days}</div>`;
 }
 function bindWeek(rerender) {
-  const ml = view.querySelector('.month-link'); if (ml) ml.onclick = () => { monthCur = monthKey(parse(sel)); location.hash = '#/month'; };
   view.querySelectorAll('[data-day]').forEach(b => b.onclick = () => { sel = b.dataset.day; rerender(); });
   view.querySelectorAll('[data-week]').forEach(b => b.onclick = () => { sel = iso(addDays(parse(sel), +b.dataset.week)); rerender(); });
   const t = view.querySelector('[data-today]'); if (t) t.onclick = () => { sel = todayIso(); rerender(); };
@@ -846,7 +844,7 @@ function screenStub(tab, title, text, back) {
 /* ---------- month planner ---------- */
 let monthCur = null;   // 'YYYY-MM' shown on the month screen
 async function screenMonth() {
-  chrome(true, 'today');
+  chrome(true, 'month');
   if (!monthCur) monthCur = monthKey(parse(sel));
   const first = monthOf(monthCur), start = mondayOf(first);
   const last = new Date(first.getFullYear(), first.getMonth() + 1, 0), end = addDays(mondayOf(last), 6);
@@ -866,7 +864,7 @@ async function screenMonth() {
   }
   const inMonth = sel >= iso(first) && sel <= iso(last);
   view.innerHTML = `<section class="narrow wide-month">
-    <button class="back" data-href="#/today">${svg('back', 2)}Назад</button>
+    <div class="top">${brand}</div>
     <div class="month-h"><h1>${MON_N[first.getMonth()]} <span>${first.getFullYear()}</span></h1><div>
       ${monthCur !== monthKey(new Date()) ? '<button class="arrow" data-mnow style="width:auto;padding:0 12px;font-size:12px;color:var(--gold)">Сегодня</button>' : ''}
       <button class="arrow" data-mshift="-1" title="Прошлый месяц">${svg('left', 2)}</button>
@@ -877,7 +875,6 @@ async function screenMonth() {
     </div>
     ${inMonth ? await dayCard(false) : '<p class="hint" style="text-align:center">Выберите день, чтобы посмотреть и добавить дела</p>'}
   </section>`;
-  view.querySelector('.back').onclick = () => location.hash = '#/today';
   view.querySelectorAll('[data-mday]').forEach(b => b.onclick = () => {
     sel = b.dataset.mday; const y = window.scrollY;
     screenMonth().then(() => { window.scrollTo(0, y); const c = view.querySelector('#day-card'); if (c && c.getBoundingClientRect().top > innerHeight - 120) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
@@ -891,7 +888,6 @@ function screenMore() {
   chrome(true, 'more');
   view.innerHTML = `<section class="narrow"><div class="top">${brand}</div><h1>Ещё</h1>
     <div class="card" style="margin-top:18px"><ul class="menu">
-      <li><button data-href="#/month">${svg('month')}Месяц<span class="go">›</span></button></li>
       <li><button data-href="#/balance">${svg('balance')}Колесо баланса<span class="go">›</span></button></li>
       <li><button data-href="#/library">${svg('library')}Библиотека<span class="go">›</span></button></li>
       <li><button data-href="#/settings">${svg('settings')}Настройки<span class="go">›</span></button></li>
@@ -1802,7 +1798,7 @@ async function route() {
     case 'diary': return screenDiary();
     case 'note': return screenNote(parts[1]);
     case 'more': return screenMore();
-    case 'month': return screenMonth();
+    case 'month': monthCur = monthKey(parse(sel)); return screenMonth();
     case 'balance': balMonth = monthKey(new Date()); return screenBalance();
     case 'library': return screenLibrary();
     case 'book': return screenBook(parts[1]);
