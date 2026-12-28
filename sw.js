@@ -1,6 +1,6 @@
 // Созвездие — service worker: makes the app work offline.
 // Bump VERSION on every release so devices pick up the new files.
-const VERSION = 'v35';
+const VERSION = 'v36';
 const CACHE = 'sozvezdie-' + VERSION;
 const FILES = [
   './',
@@ -60,7 +60,9 @@ self.addEventListener('activate', e => {
 
 self.addEventListener('fetch', e => {
   const req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+  const url = new URL(req.url);
+  if (req.method !== 'GET' || url.origin !== location.origin) return;
+  if (url.pathname.includes('/video/')) return;   // videos stream from the site and are not kept on the device
   e.respondWith(
     caches.match(req, { ignoreSearch: true }).then(hit => {
       if (hit) return hit;
