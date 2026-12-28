@@ -110,6 +110,12 @@ button{background:none;border:0;cursor:pointer}
 .app{max-width:480px;margin:0 auto;padding:calc(18px + env(safe-area-inset-top)) 18px calc(110px + env(safe-area-inset-bottom))}
 .side{display:none}
 .top{display:flex;justify-content:space-between;align-items:center}
+/* school logo: the picture is only a mask, the colour comes from the theme.
+   Phone: a signature under the last card of every screen. Computer: bottom of the side menu. */
+.app:not(.solo){display:flex;flex-direction:column;row-gap:34px;min-height:100vh;min-height:100dvh}
+.app:not(.solo)::after{content:'';display:block;flex:none;width:150px;height:67px;margin:auto auto 0;background:var(--gold);
+  -webkit-mask:url(../img/logo-ops.png) center/contain no-repeat;mask:url(../img/logo-ops.png) center/contain no-repeat}
+.ops-logo{display:none}
 .brand{display:flex;align-items:center;gap:8px;font-size:11px;letter-spacing:.32em;color:var(--gold);font-weight:600}
 .brand svg{width:14px;height:14px}
 .icon-btn{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--line-soft);background:var(--glass-2)}
@@ -553,6 +559,10 @@ body.locked{overflow:hidden}
   .app{max-width:none;margin:0 0 0 268px;padding:38px 44px 50px}
   .app.solo{margin:0 auto;max-width:520px}
   .top .brand{visibility:hidden}
+  .app:not(.solo){display:block;min-height:0}
+  .app:not(.solo)::after{display:none}
+  .side .ops-logo{display:block;margin:auto 10px 2px;height:70px;background:var(--gold);
+    -webkit-mask:url(../img/logo-ops.png) left bottom/contain no-repeat;mask:url(../img/logo-ops.png) left bottom/contain no-repeat}
   .home-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:18px;max-width:1080px}
   .home-grid .minis{margin-top:0;align-content:start}
   .week-head,.week{max-width:560px}

@@ -1,6 +1,6 @@
 // Созвездие — service worker: makes the app work offline.
 // Bump VERSION on every release so devices pick up the new files.
-const VERSION = 'v34';
+const VERSION = 'v35';
 const CACHE = 'sozvezdie-' + VERSION;
 const FILES = [
   './',
@@ -35,6 +35,7 @@ const FILES = [
   'img/bg-nebula-phone.jpg',
   'img/bg-nebula-desktop.jpg',
   'img/bg-nebula-thumb.jpg',
+  'img/logo-ops.png',
   'icons/icon-192.png',
   'icons/icon-512.png',
   'icons/maskable-512.png',

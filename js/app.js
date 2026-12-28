@@ -57,7 +57,7 @@ function toast(msg) {
 function nav(active) {
   const html = TABS.map(([k, l]) => `<button class="tab${k === active ? ' on' : ''}" data-href="#/${k}">${svg(k)}${l}</button>`).join('');
   $('#tabs').innerHTML = html;
-  $('#side').innerHTML = brand + html;
+  $('#side').innerHTML = brand + html + '<div class="ops-logo" role="img" aria-label="Organic People School"></div>';
   document.querySelectorAll('[data-href]').forEach(b => b.onclick = () => location.hash = b.dataset.href);
 }
 function chrome(show, active) {
